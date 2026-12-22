@@ -4647,6 +4647,50 @@ index 3f9716a..2e57b02 100644
          }
      }
  
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/CropImageActivity.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/CropImageActivity.kt
+index f5dbf70..97e693b 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/CropImageActivity.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/CropImageActivity.kt
+@@ -215,6 +215,7 @@ class CropImageActivity : AppCompatActivity() {
+         cropView.setAspectRatio(option.width, option.height)
+         when (option) {
+             is CropOption.New -> {
++                cropView.setOnSetImageUriCompleteListener { _, _, error -> error?.let(::fail) }
+                 launcher.launch("image/*")
+             }
+             is CropOption.Edit -> {
+@@ -231,7 +232,16 @@ class CropImageActivity : AppCompatActivity() {
+         }
+     }
+ 
++    private fun fail(e: Exception) {
++        Timber.e("Exception when cropping image: ${e.stackTraceToString()}")
++        toast(e)
++        setResult(RESULT_CANCELED)
++        finish()
++    }
++
+     private fun onCropImage() {
++        // The picture loads in the background. Until it is there, a tap must not close the screen.
++        if (cropView.wholeImageRect == null) return
+         val tempOutFile = File.createTempFile("cropped", ".png", cacheDir)
+         try {
+             val bitmap = cropView.getCroppedImage(
+@@ -247,12 +257,10 @@ class CropImageActivity : AppCompatActivity() {
+                 srcUri = sourceImageUri
+             )
+             setResult(RESULT_OK, Intent().putExtra(CROP_RESULT, success))
++            finish()
+         } catch (e: Exception) {
+             tempOutFile.delete()
+-            Timber.e("Exception when cropping image: ${e.stackTraceToString()}")
+-            toast(e)
+-            setResult(RESULT_CANCELED)
++            fail(e)
+         }
+-        finish()
+     }
+ }
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/FlowNotice.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/FlowNotice.kt
 new file mode 100644
 index 0000000..aeb374d
