@@ -93,6 +93,25 @@ device shell ime enable "$ime"
 device shell ime set "$ime"
 [[ $(device shell settings get secure default_input_method) == "$ime" ]]
 main=io.github.yongzhaooo.rimeflow/org.fcitx.fcitx5.android.ui.main.MainActivity
+# Switch to the system keyboard before replacing ours. Changing the setting alone does not
+# detach the service until an editor takes focus, and on a hosted emulator one launch may
+# never get that far, so start the editor again and keep what the device showed.
+detach_ime() {
+    local try
+    device shell ime set "$original"
+    for try in 1 2 3; do
+        device shell am start -W -n "net.rimeflow.check/.KeyboardCheck\\\$Editor"
+        if timeout 20 adb -s "$serial" shell "until dumpsys input_method | grep -F 'mCurId=$original ' >/dev/null; do sleep 1; done"; then
+            return 0
+        fi
+        echo "System keyboard not attached, attempt $try" >&2
+        timeout 20 adb -s "$serial" shell dumpsys input_method > "$out/detach-$try-ime.log" || true
+        timeout 20 adb -s "$serial" shell dumpsys window windows > "$out/detach-$try-window.log" || true
+        timeout 20 adb -s "$serial" exec-out screencap -p > "$out/detach-$try-failure.png" || true
+        device shell am force-stop net.rimeflow.check
+    done
+    return 1
+}
 
 exercise() {
     local mode=$1 label=${2:-$1}
@@ -150,11 +169,8 @@ exercise landscape
 device shell cmd uimode night yes
 exercise landscape-dark
 device shell cmd uimode night no
-# Changing the setting alone does not detach the service until an editor takes focus.
 device shell wm size reset
-device shell ime set "$original"
-device shell am start -W -n "net.rimeflow.check/.KeyboardCheck\\\$Editor"
-timeout 30 adb -s "$serial" shell "until dumpsys input_method | grep -F 'mCurId=$original ' >/dev/null; do sleep 1; done"
+detach_ime
 install_ime -r "$apk"
 # Reopen the app before the editor, just as on first install, so Fcitx can reconnect.
 device shell am start -W -n io.github.yongzhaooo.rimeflow/org.fcitx.fcitx5.android.ui.main.MainActivity
@@ -284,9 +300,7 @@ if [[ -n ${FLOW_UPGRADE_FROM:-} ]]; then
     exercise benchmark benchmark-before-repeat
     exercise clips-write legacy-clips-write
     check_history legacy
-    device shell ime set "$original"
-    device shell am start -W -n "net.rimeflow.check/.KeyboardCheck\\\$Editor"
-    timeout 30 adb -s "$serial" shell "until dumpsys input_method | grep -F 'mCurId=$original ' >/dev/null; do sleep 1; done"
+    detach_ime
     install_ime -r "$apk"
     device shell ime set "$ime"
     device shell am start -W -n "$main"
