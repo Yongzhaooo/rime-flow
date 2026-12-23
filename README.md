@@ -10,6 +10,8 @@
 
 **Android** 版是单个 App“行云输入法”，基于 [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) 二次开发（非官方版本），和桌面端共用混输算法。词库内置，首次打开可以选择是否启用离线语音。启用后才下载模型，按住空格说话，松开上屏。v0.1.0 是已暂停的 Trime 版，属于另一个 App。见 [Android 说明](android/README.md)和[跨平台架构](docs/architecture.md)。
 
+**iOS** 版是实验版，基于 [fcitx5-ios](https://github.com/fcitx-contrib/fcitx5-ios) 二次开发（非官方版本），内置同样的词库和混输插件，没有语音，要自己签名安装，还没有在真机上验证。见 [iOS 说明](ios/README.md)。
+
 ## 桌面端快速开始
 
 需要 Rust、Python 3.10+ 和 `pypinyin`，以及一份万象 18.4.0 用户目录。先复制一份用户目录再做实验，不要直接改日用目录。

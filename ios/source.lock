@@ -1,0 +1,50 @@
+# What the iOS app is built from; update deliberately, together with flow.patch.
+#
+# source  <repository> <commit>
+# prebuilt <release tag> <file> <SHA-256>
+#
+# The libraries come from releases of fcitx-contrib/fcitx5-prebuilder whose files are replaced now
+# and then. A build that stops on a wrong SHA-256 means exactly that: look at what changed, take
+# the new hashes (gh release view ios -R fcitx-contrib/fcitx5-prebuilder --json assets) and test.
+
+source https://github.com/fcitx-contrib/fcitx5-ios.git ba5f5a59452864393e00f147749ce8b44afd3a55
+
+# iPhone and iPad
+prebuilt ios boost.tar.bz2 374d5fa0794c810263c29a6580e4123acfc51eedec7afad7a2c51b065c09a10d
+prebuilt ios ecm.tar.bz2 80b6ea9a0c2f591e8faa5c5a455aa94cea1a38ad8696b3c6651552e67abb35f2
+prebuilt ios fmt.tar.bz2 5ab68cf4364fc868d83924f20452596469005f54d45bd2a5cbfa9991b886267e
+prebuilt ios glog.tar.bz2 ef3f8d32cf3be929010bc9e84bb6233d8dfeddd0e2b92a2fd2cc9807d8e3f612
+prebuilt ios json.tar.bz2 ca58e798cd4c0e3071a4bf4abd6b4e99cb12cf76a3f6b0a8ac29789f5ca1ee0a
+prebuilt ios leveldb.tar.bz2 2ee76653027165a7e266d0f8b3330216b71a3e1ef54da68f87ea5a1f55afe39e
+prebuilt ios libintl.tar.bz2 f1e16ab192123c47725206168e3fc0a98e89bd7b057c4179e361459802aa3b4a
+prebuilt ios librime.tar.bz2 e635f4150c4fc4eedce76f7a31e9f59661080d1803c1e9685b9aee17e8f6d375
+prebuilt ios libuv.tar.bz2 cdf740c7829b3aa87168b12ca0b2ecd0e3bf849a75911ddb1464ff28fa23bc6e
+prebuilt ios lua.tar.bz2 1f0bda81a3a5a17904a899e858616f7c1edab564025f07f88dd9b545f5f4f789
+prebuilt ios marisa.tar.bz2 67ea9058b1bec660b8fe42e3197696ea69fbcbf89fe603f5f2fbf41f02f4519b
+prebuilt ios opencc.tar.bz2 91d3b5d927847496cea330cfffa4a6dacc7d7eb06efe083788b8e82d55eb2874
+prebuilt ios yaml-cpp.tar.bz2 b984b0af0d20af749a9769d13ff328b1f620e65abe314f413895a7eecedaf76b
+
+# iOS simulator on a Mac with Apple silicon
+prebuilt ios boost-arm64.tar.bz2 0456ec2c5c8e88793aa2543ba6ba0a2eb2ea869791e4ed007fa14e5e21b3bc4b
+prebuilt ios ecm-arm64.tar.bz2 80b6ea9a0c2f591e8faa5c5a455aa94cea1a38ad8696b3c6651552e67abb35f2
+prebuilt ios fmt-arm64.tar.bz2 b945ddd345b3bd8761a939aad8a16a149c718e67cb86a080c7cfe8dc5942ef00
+prebuilt ios glog-arm64.tar.bz2 a0e2db9f6e98ed3f4652b22ae5abb35880311a88920d70377d30979086698a45
+prebuilt ios json-arm64.tar.bz2 ca58e798cd4c0e3071a4bf4abd6b4e99cb12cf76a3f6b0a8ac29789f5ca1ee0a
+prebuilt ios leveldb-arm64.tar.bz2 235b22f9fd9b091294014ab9cdf0a0b0aad260b12d8d98983eb580cd80cb4419
+prebuilt ios libintl-arm64.tar.bz2 cf214dc070420a1a234ef959ade4d74036872f0318fba2de1e85e8862608b692
+prebuilt ios librime-arm64.tar.bz2 1e73cc14e1070ee09fae7310a430860001d73b3946bcb6949f6be6a953a04b31
+prebuilt ios libuv-arm64.tar.bz2 97bcd1160246812f3c19a98590adc3d4078a8228373bb4bbc5c9560407d171f3
+prebuilt ios lua-arm64.tar.bz2 72bfe994ddc4a72a6cf06aaf8f82231bdd3dc7d5d73d49762194bea816976b72
+prebuilt ios marisa-arm64.tar.bz2 1c685c69a3fc172faee6680a7670801ac0060e6ed73973457e762e187a2f5aa8
+prebuilt ios opencc-arm64.tar.bz2 244f4c91ded56eb7741b2b813680b031a245e9be568e8d9da9526c4e8676aa52
+prebuilt ios yaml-cpp-arm64.tar.bz2 8e874b1d28635f8a3bf52206e54b3641538297f7fb35ab344bb008524732c19b
+
+# The same engine for the Mac that builds the app: it prepares the dictionaries
+prebuilt macos boost-arm64.tar.bz2 7bfe7fa33a0231a7fbd9579448e2c8002edf3878654c57c46edf393820eafb9e
+prebuilt macos glog-arm64.tar.bz2 4309b735faed3931d5cf95dcad7b65b61f90174dc58d9c420cda090840b01ff5
+prebuilt macos leveldb-arm64.tar.bz2 d8db7166b0a5f89a5f9107f1b7bb9119fe68c4a6bb7ac62ad5e8c863f704d9f0
+prebuilt macos librime-arm64.tar.bz2 9aea3d16764e7f7b0b1e8b7573869da3c97aceecd426cbc6bfe4e935418742fe
+prebuilt macos lua-arm64.tar.bz2 b9c7e5a48e7f072610ec0892613ece3fa1cc8873e6e1d97ce2d6d3f1523c090b
+prebuilt macos marisa-arm64.tar.bz2 eecef6d55e9350bd0608a1346cd78f1c96050e33328258c32724856dcc7f7b18
+prebuilt macos opencc-arm64.tar.bz2 1db818b243f55ebc1a8011eb0731f26750a5eb698e9e38e157b1cc2baba2bf18
+prebuilt macos yaml-cpp-arm64.tar.bz2 f54e147581fced2c990f0ba3933b293998b0b54ba3ba74c341d2ebce18b17c7e

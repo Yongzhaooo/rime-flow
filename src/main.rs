@@ -1,5 +1,5 @@
 use rime_mixed_input::{
-    load_segmenter,
+    load_segmenter, pack_lists,
     segment::{Piece, Split},
     Mixed,
 };
@@ -12,10 +12,17 @@ fn main() -> io::Result<()> {
     let data = args.next().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: mixed-query <data-directory> [--split [name=value,...]]",
+            "usage: mixed-query <data-directory> [--split [name=value,...] | --pack <file>]",
         )
     })?;
-    if args.next().is_some_and(|a| a == "--split") {
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|a| a == "--pack") {
+        let out = args
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--pack needs a file"))?;
+        return std::fs::write(out, pack_lists(Path::new(&data))?);
+    }
+    if mode.is_some_and(|a| a == "--split") {
         // Route B: print the split with pinyin chunks in brackets, then primary flag and margin.
         // An optional argument overrides parameters, e.g. "switch=2.5,typo=6".
         let spec = args
