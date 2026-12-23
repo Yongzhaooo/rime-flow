@@ -3,6 +3,8 @@
 //!
 //! Only an exact match (ignoring spaces, case and punctuation) is rewritten, so this can fix the
 //! spelling of a name but never guess one. Guesses are offered by [`crate::revise`] instead.
+//!
+//! Model numbers follow a pattern instead of a list: `A 1502` becomes `A1502`, see [`model`].
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -10,6 +12,12 @@ use std::sync::OnceLock;
 const LIST: &str = include_str!("../../../data/tech_names.txt");
 /// Longest name in recognized words; a spelled-out abbreviation counts one word per letter.
 const MAX_WORDS: usize = 8;
+/// After one of these a number counts or dates something: `选 A 2 个`, `方案 B 2026 年`.
+const UNITS: &[&str] = &[
+    "个", "天", "周", "年", "月", "日", "号", "点", "小时", "分钟", "秒", "元", "块", "人", "种",
+    "条", "台", "件", "份", "张", "页", "倍", "岁", "米", "度", "名", "位", "十", "百", "千", "万",
+    "亿",
+];
 
 /// Built-in names by their squeezed form.
 fn builtin() -> &'static HashMap<String, &'static str> {
@@ -67,8 +75,9 @@ pub fn write(text: &str, terms: &[String]) -> String {
         let end = rest.find(|c| !in_run(c)).unwrap_or(rest.len());
         // a full stop or a space after the last word belongs to the sentence
         let end = rest[..end].trim_end_matches(|c: char| !in_word(c)).len();
-        rewrite(&rest[..end], &find, &mut out);
-        rest = &rest[end..];
+        let (run, after) = rest.split_at(end);
+        rewrite(run, after, &find, &mut out);
+        rest = after;
     }
     out.push_str(rest);
     out
@@ -82,7 +91,44 @@ fn in_run(c: char) -> bool {
     in_word(c) || " -./".contains(c)
 }
 
-fn rewrite<'a>(run: &str, find: &impl Fn(&[&str]) -> Option<&'a str>, out: &mut String) {
+/// Whether `words[at]` and the number behind it are one model number: `A 1502`, `M 4 Pro`.
+/// Only a single capital counts. Longer names are normally written apart (`RX 7900`, `iPhone 16`)
+/// and the exceptions (`MP4`) are in the lists. When in doubt the space stays.
+fn model(words: &[&str], at: usize, after: &str) -> bool {
+    let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+    let Some(number) = words.get(at + 1) else {
+        return false;
+    };
+    // `plan B 2` and the options `A B C 3`; a full stop starts afresh.
+    let continues = at > 0 && words[at - 1].ends_with(in_word);
+    if words[at] == "I" || continues || !digits(number.trim_end_matches('.')) {
+        return false;
+    }
+    match words.get(at + 2) {
+        _ if number.ends_with('.') => true,
+        // `A 3 year old`, `A 10 20 30`, `A 3 - 5`
+        Some(next) => {
+            next.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && !digits(next.trim_end_matches('.'))
+                && !(words[at] == "A" && next.starts_with(|c: char| c.is_ascii_alphabetic()))
+        }
+        None => {
+            let part = after.starts_with([',', ':'])
+                && after[1..].starts_with(|c: char| c.is_ascii_digit());
+            let after = after.trim_start();
+            !part
+                && !after.starts_with(['%', '％', '-', '/'])
+                && !UNITS.iter().any(|unit| after.starts_with(unit))
+        }
+    }
+}
+
+fn rewrite<'a>(
+    run: &str,
+    after: &str,
+    find: &impl Fn(&[&str]) -> Option<&'a str>,
+    out: &mut String,
+) {
     let words: Vec<&str> = run.split(' ').collect();
     let known = |at: usize| {
         (1..=MAX_WORDS.min(words.len() - at))
@@ -110,6 +156,12 @@ fn rewrite<'a>(run: &str, find: &impl Fn(&[&str]) -> Option<&'a str>, out: &mut 
         if next >= end {
             out.push_str(&names.join(" "));
             at = next;
+            continue;
+        }
+        if end == at + 1 && letter(at) && model(&words, at, after) {
+            out.push_str(words[at]);
+            out.push_str(words[at + 1]);
+            at += 2;
             continue;
         }
         // Other single capitals are still most likely one abbreviation, unless they count up
@@ -157,6 +209,59 @@ mod tests {
         assert_eq!(plain("选 A B C 都行"), "选 A B C 都行");
         assert_eq!(plain("X Y Z 三个轴"), "X Y Z 三个轴");
         assert_eq!(plain("plan B 不行"), "plan B 不行");
+    }
+
+    #[test]
+    fn joins_a_letter_and_its_model_number() {
+        let spoken = |text: &str| plain(&crate::clean::candidate(text));
+        assert_eq!(
+            spoken("比如 A 幺五零二，我听说它没有什么过于呃，我是说它没有私有协议"),
+            "比如 A1502，我听说它没有什么过于，我是说它没有私有协议"
+        );
+        for (heard, expected) in [
+            ("A 幺五零二", "A1502"),
+            ("A幺五零二", "A1502"),
+            ("比如A 幺五零二这款", "比如A1502这款"),
+            ("比如A幺五零二这款", "比如A1502这款"),
+            ("型号是 A 1502。", "型号是 A1502。"),
+            ("A 1502. 然后", "A1502. 然后"),
+            ("A 1502 多少钱", "A1502 多少钱"),
+            ("坐 G 幺五零二次列车", "坐 G1502次列车"),
+            ("主板 B 550，显卡 R X 7900", "主板 B550，显卡 RX 7900"),
+            ("芯片是 M 4 Pro 和 M 3", "芯片是 M4 Pro 和 M3"),
+            ("打印 A 4 纸", "打印 A4 纸"),
+            ("放 M P 4 和 M P 3", "放 MP4 和 MP3"),
+        ] {
+            assert_eq!(spoken(heard), expected);
+        }
+        assert_eq!(
+            write("用 A 1502 和 H 100", &["A 1502".to_owned()]),
+            "用 A 1502 和 H100"
+        );
+    }
+
+    #[test]
+    fn keeps_other_numbers_apart() {
+        for text in [
+            "用 iPhone 16 和 Windows 11",
+            "Python 3、Android 15 和 GPT 3",
+            "显卡 RX 7900 和 RTX 4090",
+            "in 2026, see page 3",
+            "it is 100 and 2 at level 2",
+            "A 3 year old and a 5 year old",
+            "I 100 percent agree",
+            "I 18 岁",
+            "选 plan B 2 次",
+            "选 A B C 3 个",
+            "选 A 2 个，方案 B 2026 年上线",
+            "方案 A 3 小时，方案 B 100 万",
+            "温度 T 3.5，差值 T -5",
+            "占比 A 50%，时间 B 12:30，金额 C 3,000",
+            "范围 A 3-5、B 3 - 5 和 C 10 20 30",
+            "x 3 和 B 5G",
+        ] {
+            assert_eq!(plain(text), text);
+        }
     }
 
     #[test]
