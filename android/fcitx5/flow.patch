@@ -1,8 +1,13 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 53f1eb8..66c507d 100644
+index 53f1eb8..e066563 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
-@@ -13,7 +13,7 @@ android {
+@@ -10,10 +10,12 @@ plugins {
+ }
+ 
+ android {
++    // unit tests run on the code that ships, not on a second build of it
++    testBuildType = "release"
      namespace = "org.fcitx.fcitx5.android"
  
      defaultConfig {
@@ -11,7 +16,7 @@ index 53f1eb8..66c507d 100644
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
  
          @Suppress("UnstableApiUsage")
-@@ -27,7 +27,9 @@ android {
+@@ -27,7 +29,9 @@ android {
                      // android specific modules
                      "androidfrontend",
                      "androidkeyboard",
@@ -22,7 +27,7 @@ index 53f1eb8..66c507d 100644
                  )
              }
          }
-@@ -66,8 +68,13 @@ fcitxComponent {
+@@ -66,8 +70,13 @@ fcitxComponent {
          "fcitx5-chinese-addons"
      )
      // exclude (delete immediately after install) tables that nobody would use
@@ -1224,11 +1229,32 @@ index 239e22c..5d26c3d 100644
      val MaterialLight = Theme.Builtin(
          name = "MaterialLight",
          isDark = false,
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
+index 277f0c4..1b1030a 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
+@@ -601,7 +601,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+ 
+     override fun onComputeInsets(outInsets: Insets) {
+         if (inputDeviceMgr.isVirtualKeyboard) {
+-            inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
++            inputView?.topView?.getLocationInWindow(inputViewLocation)
+             outInsets.apply {
+                 contentTopInsets = inputViewLocation[1]
+                 visibleTopInsets = inputViewLocation[1]
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
-index 261d815..1e8722d 100644
+index 261d815..297d7f1 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/InputView.kt
-@@ -40,6 +40,8 @@ import org.fcitx.fcitx5.android.input.picker.emoticonPicker
+@@ -14,6 +14,7 @@ import android.view.WindowInsets
+ import android.view.inputmethod.EditorInfo
+ import android.view.inputmethod.InlineSuggestionsResponse
+ import android.widget.ImageView
++import android.widget.Space
+ import androidx.annotation.Keep
+ import androidx.annotation.RequiresApi
+ import androidx.core.view.updateLayoutParams
+@@ -40,6 +41,8 @@ import org.fcitx.fcitx5.android.input.picker.emoticonPicker
  import org.fcitx.fcitx5.android.input.picker.symbolPicker
  import org.fcitx.fcitx5.android.input.popup.PopupComponent
  import org.fcitx.fcitx5.android.input.preedit.PreeditComponent
@@ -1237,10 +1263,27 @@ index 261d815..1e8722d 100644
  import org.fcitx.fcitx5.android.input.wm.InputWindowManager
  import org.fcitx.fcitx5.android.utils.unset
  import org.fcitx.fcitx5.android.utils.windowManager
-@@ -66,6 +68,10 @@ import splitties.views.dsl.core.view
+@@ -49,6 +52,7 @@ import org.mechdancer.dependency.plusAssign
+ import splitties.dimensions.dp
+ import splitties.views.dsl.constraintlayout.above
+ import splitties.views.dsl.constraintlayout.below
++import splitties.views.dsl.constraintlayout.bottomToBottomOf
+ import splitties.views.dsl.constraintlayout.bottomOfParent
+ import splitties.views.dsl.constraintlayout.centerHorizontally
+ import splitties.views.dsl.constraintlayout.centerVertically
+@@ -59,6 +63,7 @@ import splitties.views.dsl.constraintlayout.lParams
+ import splitties.views.dsl.constraintlayout.startOfParent
+ import splitties.views.dsl.constraintlayout.startToEndOf
+ import splitties.views.dsl.constraintlayout.topOfParent
++import splitties.views.dsl.constraintlayout.topToTopOf
+ import splitties.views.dsl.core.add
+ import splitties.views.dsl.core.imageView
+ import splitties.views.dsl.core.matchParent
+@@ -66,6 +71,11 @@ import splitties.views.dsl.core.view
  import splitties.views.dsl.core.wrapContent
  import splitties.views.imageDrawable
  import timber.log.Timber
++import androidx.core.view.isVisible
 +import kotlin.math.max
 +import org.fcitx.fcitx5.android.R
 +import org.fcitx.fcitx5.android.utils.InputMethodUtil
@@ -1248,7 +1291,7 @@ index 261d815..1e8722d 100644
  
  @SuppressLint("ViewConstructor")
  class InputView(
-@@ -95,6 +101,36 @@ class InputView(
+@@ -95,6 +105,36 @@ class InputView(
          setOnClickListener(placeholderOnClickListener)
      }
  
@@ -1285,7 +1328,7 @@ index 261d815..1e8722d 100644
      private val scope = DynamicScope()
      private val broadcaster = InputBroadcaster()
      private val popup = PopupComponent()
-@@ -105,6 +141,7 @@ class InputView(
+@@ -105,6 +145,7 @@ class InputView(
      private val commonKeyActionListener = CommonKeyActionListener()
      private val windowManager = InputWindowManager()
      private val kawaiiBar = KawaiiBarComponent()
@@ -1293,7 +1336,7 @@ index 261d815..1e8722d 100644
      private val horizontalCandidate = HorizontalCandidateComponent()
      private val keyboardWindow = KeyboardWindow()
      private val symbolPicker = symbolPicker()
-@@ -126,6 +163,7 @@ class InputView(
+@@ -126,6 +167,7 @@ class InputView(
          scope += commonKeyActionListener
          scope += windowManager
          scope += kawaiiBar
@@ -1301,16 +1344,19 @@ index 261d815..1e8722d 100644
          scope += horizontalCandidate
          broadcaster.onScopeSetupFinished(scope)
      }
-@@ -154,6 +192,8 @@ class InputView(
+@@ -154,6 +196,11 @@ class InputView(
          keyboardHeightPercentBase,
      )
  
++    /** What the application has to stay above of. */
++    val topView: View get() = if (voice.review.isVisible) voice.review else keyboardView
++
 +    private var navigationSpace = 0
 +
      private val keyboardHeightPx: Int
          get() {
              val baseType = keyboardHeightPercentBase.getValue()
-@@ -172,8 +212,15 @@ class InputView(
+@@ -172,8 +219,15 @@ class InputView(
                  Configuration.ORIENTATION_LANDSCAPE -> keyboardHeightPercentLandscape
                  else -> keyboardHeightPercent
              }.getValue()
@@ -1328,7 +1374,7 @@ index 261d815..1e8722d 100644
          }
  
      private val keyboardSidePaddingPx: Int
-@@ -237,6 +284,11 @@ class InputView(
+@@ -237,6 +291,11 @@ class InputView(
                  topOfParent()
                  centerHorizontally()
              })
@@ -1340,7 +1386,7 @@ index 261d815..1e8722d 100644
              add(leftPaddingSpace, lParams {
                  below(kawaiiBar.view)
                  startOfParent()
-@@ -248,12 +300,24 @@ class InputView(
+@@ -248,12 +307,24 @@ class InputView(
                  bottomOfParent()
              })
              add(windowManager.view, lParams {
@@ -1366,7 +1412,7 @@ index 261d815..1e8722d 100644
              add(bottomPaddingSpace, lParams {
                  startToEndOf(leftPaddingSpace)
                  endToStartOf(rightPaddingSpace)
-@@ -262,6 +326,7 @@ class InputView(
+@@ -262,6 +333,7 @@ class InputView(
          }
  
          updateKeyboardSize()
@@ -1374,7 +1420,23 @@ index 261d815..1e8722d 100644
  
          add(preedit.ui.root, lParams(matchParent, wrapContent) {
              above(keyboardView)
-@@ -319,8 +384,17 @@ class InputView(
+@@ -271,6 +343,15 @@ class InputView(
+             centerHorizontally()
+             bottomOfParent()
+         })
++        // Its last row covers the toolbar, the rest rises above the keyboard. The keys stay put.
++        val toolbar = view(::Space)
++        add(toolbar, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
++            topToTopOf(keyboardView)
++        })
++        add(voice.review, lParams(matchParent, wrapContent) {
++            bottomToBottomOf(toolbar)
++            centerHorizontally()
++        })
+         add(popup.root, lParams(matchParent, matchParent) {
+             centerVertically()
+             centerHorizontally()
+@@ -319,8 +400,17 @@ class InputView(
      }
  
      override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -1776,7 +1838,7 @@ index 84a2144..96ce064 100644
                      }
                  }
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt
-index 3847b97..15dae2c 100644
+index 3847b97..b60b628 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/keyboard/CommonKeyActionListener.kt
 @@ -7,8 +7,17 @@ package org.fcitx.fcitx5.android.input.keyboard
@@ -1831,7 +1893,7 @@ index 3847b97..15dae2c 100644
  
      private var lastPickerType by AppPrefs.getInstance().internal.lastPickerType
  
-@@ -79,14 +93,25 @@ class CommonKeyActionListener :
+@@ -79,17 +93,28 @@ class CommonKeyActionListener :
          reset()
      }
  
@@ -1861,7 +1923,11 @@ index 3847b97..15dae2c 100644
 +
      val listener by lazy {
          KeyActionListener { action, _ ->
-             when (action) {
+-            when (action) {
++            if (!voice.onKey(action)) when (action) {
+                 is FcitxKeyAction -> service.postFcitxJob {
+                     sendKey(action.act, action.states.states, action.code)
+                 }
 @@ -170,9 +195,20 @@ class CommonKeyActionListener :
                          windowManager.attachWindow(key)
                      }
@@ -3463,10 +3529,10 @@ index 0000000..dd2c147
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/voice/NativeVoice.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/NativeVoice.kt
 new file mode 100644
-index 0000000..ddc7219
+index 0000000..a794e30
 --- /dev/null
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/NativeVoice.kt
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,46 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 Rime Flow contributors
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -3500,13 +3566,25 @@ index 0000000..ddc7219
 +
 +    /** Whether the last [finish] returned less than the preview had shown. */
 +    external fun lastShrunk(): Boolean
++
++    /** Whether the last [finish] was short enough, before cleanup, to edit every word. */
++    external fun lastAllWords(): Boolean
++
++    /** Reads the dictionaries behind [choices]. Takes seconds; does nothing the second time. */
++    external fun loadLexicon(userDir: String, sharedDir: String)
++
++    /**
++     * Splits a result into pieces separated by tabs: `1` or `0` for whether it can be picked, the
++     * text, then its replacements, separated by U+001F. Null while the dictionaries are loading.
++     */
++    external fun choices(text: String, allWords: Boolean): String?
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceComponent.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceComponent.kt
 new file mode 100644
-index 0000000..5c0d9a5
+index 0000000..a3c4054
 --- /dev/null
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceComponent.kt
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,603 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 Rime Flow contributors
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -3535,13 +3613,18 @@ index 0000000..5c0d9a5
 +import androidx.core.view.isVisible
 +import androidx.lifecycle.lifecycleScope
 +import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CompletableDeferred
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.Job
++import kotlinx.coroutines.coroutineScope
 +import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.delay
 +import kotlinx.coroutines.ensureActive
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.withContext
 +import org.fcitx.fcitx5.android.core.CapabilityFlags
++import org.fcitx.fcitx5.android.core.FcitxKeyMapping
++import org.fcitx.fcitx5.android.core.data.DataManager
 +import org.fcitx.fcitx5.android.data.InputFeedbacks
 +import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 +import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
@@ -3550,6 +3633,7 @@ index 0000000..5c0d9a5
 +import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 +import org.fcitx.fcitx5.android.input.dependency.theme
 +import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
++import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 +import org.fcitx.fcitx5.android.utils.toast
 +import org.mechdancer.dependency.Dependent
 +import org.mechdancer.dependency.UniqueComponent
@@ -3558,6 +3642,7 @@ index 0000000..5c0d9a5
 +import org.mechdancer.dependency.manager.must
 +import splitties.dimensions.dp
 +import java.io.File
++import kotlin.concurrent.thread
 +
 +class VoiceComponent : UniqueComponent<VoiceComponent>(), Dependent, InputBroadcastReceiver,
 +    ManagedHandler by managedHandler() {
@@ -3568,6 +3653,10 @@ index 0000000..5c0d9a5
 +        VoiceBar(service, theme, ::cancel, ::onBarAction).also { it.onAttached = ::watchModel }
 +    }
 +    val bar: View get() = status
++    private val panel by lazy { VoiceReview(service, theme, ::confirm, ::cancel) }
++
++    /** Goes above the keyboard, over [bar]. */
++    val review: View get() = panel
 +
 +    private class Session(val hold: Boolean) {
 +        @Volatile var releasedAt = 0L
@@ -3579,6 +3668,9 @@ index 0000000..5c0d9a5
 +        @Volatile var frames = 0
 +        var listening = false
 +        var job: Job? = null
++        /** Set while the sentence is on screen and waits to be confirmed. */
++        var review: VoiceRevision? = null
++        val confirmed = CompletableDeferred<String>()
 +    }
 +
 +    private var active: Session? = null
@@ -3589,6 +3681,7 @@ index 0000000..5c0d9a5
 +        const val RATE = 16_000
 +        const val FRAME = RATE / 50
 +        @Volatile var engineReady = false
++        const val LEXICON_POLL = 50L
 +    }
 +
 +    private var warming: Job? = null
@@ -3675,6 +3768,7 @@ index 0000000..5c0d9a5
 +                    service, VoiceLog.Event.Ready,
 +                    VoiceLog.Field.LoadMs to SystemClock.elapsedRealtime() - begin
 +                )
++                loadLexicon()
 +            }
 +            failure?.let { "语音模型无法加载" }
 +        }
@@ -3686,6 +3780,21 @@ index 0000000..5c0d9a5
 +        "无法加载语音模型"
 +    }
 +
++    /** Only needed to offer replacements, so neither the engine nor the first sentence waits. */
++    private fun loadLexicon() {
++        val user = File(service.getExternalFilesDir(null), "data/rime").absolutePath
++        val shared = DataManager.dataDir.resolve("usr/share/rime-data").absolutePath
++        val context = service.applicationContext
++        thread(name = "voice-lexicon", isDaemon = true, priority = Thread.MIN_PRIORITY) {
++            val begin = SystemClock.elapsedRealtime()
++            NativeVoice.loadLexicon(user, shared)
++            VoiceLog.note(
++                context, VoiceLog.Event.Lexicon,
++                VoiceLog.Field.LoadMs to SystemClock.elapsedRealtime() - begin
++            )
++        }
++    }
++
 +    fun toggleTap() {
 +        if (active == null) start(hold = false) else stop()
 +    }
@@ -3695,7 +3804,9 @@ index 0000000..5c0d9a5
 +    }
 +
 +    fun onHoldEnd(cancelled: Boolean) {
-+        if (active?.hold == true) {
++        val session = active ?: return
++        // Every tap on space ends here too, also the one that confirms.
++        if (session.hold && !session.released) {
 +            if (cancelled) cancel() else stop()
 +        }
 +    }
@@ -3704,10 +3815,75 @@ index 0000000..5c0d9a5
 +        active?.job?.cancel()
 +        active = null
 +        status.hide()
++        panel.hide()
++    }
++
++    private fun confirm() {
++        val session = active ?: return
++        val revision = session.review ?: return
++        session.review = null
++        session.confirmed.complete(revision.text)
++    }
++
++    /**
++     * Gives a waiting sentence the first say about a key. Space is under the thumb that just
++     * dictated, so it confirms, like return. Returns whether the key was used up.
++     */
++    fun onKey(action: KeyAction): Boolean {
++        val session = active ?: return false
++        val symbol = (action as? KeyAction.SymAction)?.sym?.sym
++        val confirms = symbol == FcitxKeyMapping.FcitxKey_space || symbol == FcitxKeyMapping.FcitxKey_Return
++        // Still recognizing or already confirmed: a hasty tap must not reach the editor.
++        val revision = session.review ?: return session.released && confirms
++        when (action) {
++            is KeyAction.SymAction -> when {
++                confirms -> confirm()
++                // Not a toggle like the desktop's: this key repeats while held.
++                symbol == FcitxKeyMapping.FcitxKey_BackSpace -> {
++                    revision.drop()
++                    panel.draw()
++                }
++                // Swiping along the space bar would move the cursor of the application.
++                symbol == FcitxKeyMapping.FcitxKey_Left || symbol == FcitxKeyMapping.FcitxKey_Right -> {}
++                else -> {
++                    cancel()
++                    return false
++                }
++            }
++            // Swiping along backspace would select and delete text of the application.
++            is KeyAction.MoveSelectionAction, is KeyAction.DeleteSelectionAction -> {}
++            is KeyAction.SpaceLongPressAction -> panel.remind()
++            is KeyAction.SpaceReleaseAction -> {}
++            // The user went on typing. The key still does its normal work.
++            is KeyAction.FcitxKeyAction, is KeyAction.CommitAction -> {
++                cancel()
++                return false
++            }
++            else -> return false
++        }
++        return true
++    }
++
++    /** Shows the sentence and returns what the user made of it. Cancelled with the session. */
++    private suspend fun review(session: Session, text: String, allWords: Boolean): String = coroutineScope {
++        val revision = VoiceRevision(text)
++        session.review = revision
++        status.hide()
++        panel.show(revision)
++        val choices = launch {
++            var fields: String? = null
++            while (fields == null) {
++                fields = withContext(Dispatchers.Default) { NativeVoice.choices(text, allWords) }
++                if (fields == null) delay(LEXICON_POLL)
++            }
++            if (session.review === revision && revision.load(fields)) panel.split()
++        }
++        session.confirmed.await().also { choices.cancel() }
 +    }
 +
 +    private fun stop() {
 +        val session = active ?: return
++        if (session.released) return
 +        if (!session.listening) {
 +            cancel()
 +            return
@@ -3742,6 +3918,7 @@ index 0000000..5c0d9a5
 +        session.job = service.lifecycleScope.launch {
 +            var error: String? = null
 +            try {
++                var allWords = false
 +                val result = withContext(audio) {
 +                    prepareEngine()?.let {
 +                        error = it
@@ -3754,6 +3931,7 @@ index 0000000..5c0d9a5
 +                        record(session)
 +                        ensureActive()
 +                        val text = NativeVoice.finish(1L).orEmpty()
++                        allWords = NativeVoice.lastAllWords()
 +                        VoiceLog.note(
 +                            service, VoiceLog.Event.Final,
 +                            VoiceLog.Field.AudioMs to session.frames * 20L,
@@ -3770,10 +3948,14 @@ index 0000000..5c0d9a5
 +                when {
 +                    result == null -> {}
 +                    result.isBlank() -> error = "没有听清，请再试一次"
-+                    else -> commonKeyActionListener.commitVoice(result) {
-+                        active === session && VoiceModel.enabled && service.currentInputStarted &&
-+                            service.isInputViewShown && service.currentInputConnection === connection &&
-+                            service.currentInputEditorInfo === editor && !VoicePrivacyPolicy.isPrivate(editor)
++                    else -> {
++                        val text = review(session, result, allWords)
++                        // Nothing is left when every word was dropped.
++                        if (text.isNotBlank()) commonKeyActionListener.commitVoice(text) {
++                            active === session && VoiceModel.enabled && service.currentInputStarted &&
++                                service.isInputViewShown && service.currentInputConnection === connection &&
++                                service.currentInputEditorInfo === editor && !VoicePrivacyPolicy.isPrivate(editor)
++                        }
 +                    }
 +                }
 +            } catch (e: CancellationException) {
@@ -3784,6 +3966,7 @@ index 0000000..5c0d9a5
 +            } finally {
 +                if (active === session) {
 +                    active = null
++                    panel.hide()
 +                    if (error == null) status.hide() else status.showError(error)
 +                }
 +            }
@@ -4007,7 +4190,7 @@ index 0000000..5c0d9a5
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceLog.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceLog.kt
 new file mode 100644
-index 0000000..241fa70
+index 0000000..0916dd1
 --- /dev/null
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceLog.kt
 @@ -0,0 +1,76 @@
@@ -4032,7 +4215,7 @@ index 0000000..241fa70
 + * cannot end up here. Kept out of backups, and at most two files of [MAX_BYTES].
 + */
 +object VoiceLog {
-+    enum class Event { Ready, LibraryFailed, ModelFailed, DownloadFailed, Start, Final, RecordFailed }
++    enum class Event { Ready, Lexicon, LibraryFailed, ModelFailed, DownloadFailed, Start, Final, RecordFailed }
 +    enum class Field { LoadMs, AudioMs, WaitMs, Empty, Shrunk }
 +
 +    private const val MAX_BYTES = 32 * 1024L
@@ -4548,6 +4731,334 @@ index 0000000..fcd7e1c
 +            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
 +            else -> false
 +        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceReview.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceReview.kt
+new file mode 100644
+index 0000000..d9d02b7
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceReview.kt
+@@ -0,0 +1,258 @@
++/*
++ * SPDX-FileCopyrightText: 2026 Rime Flow contributors
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++package org.fcitx.fcitx5.android.input.voice
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.content.res.ColorStateList
++import android.content.res.Configuration
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.InsetDrawable
++import android.graphics.drawable.RippleDrawable
++import android.text.TextUtils
++import android.view.Gravity
++import android.view.View
++import android.widget.HorizontalScrollView
++import android.widget.LinearLayout
++import android.widget.TextView
++import androidx.core.graphics.ColorUtils
++import androidx.core.view.ViewCompat
++import androidx.core.view.isVisible
++import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.data.InputFeedbacks
++import org.fcitx.fcitx5.android.data.theme.Theme
++import splitties.dimensions.dp
++
++/**
++ * Shows a recognized sentence before it is inserted. Tap a word to replace it.
++ *
++ * The bottom row covers the toolbar and the others grow upwards from there. The replacements
++ * open above the sentence, so neither the keys nor the word just tapped move.
++ */
++@SuppressLint("ViewConstructor")
++internal class VoiceReview(
++    context: Context,
++    private val theme: Theme,
++    private val onConfirm: () -> Unit,
++    private val onCancel: () -> Unit
++) : LinearLayout(context) {
++    private val row = context.dp(ROW)
++    private val faint = ColorUtils.setAlphaComponent(theme.candidateTextColor, 0x1c)
++
++    private var revision: VoiceRevision? = null
++
++    // Kept while they only change their looks, or a screen reader would lose its place.
++    private var words = emptyList<Pair<VoiceRevision.Piece, TextView>>()
++    private var offered: VoiceRevision.Piece? = null
++
++    private fun fill(color: Int, stroke: Int? = null): Drawable = GradientDrawable().apply {
++        cornerRadius = context.dp(10f)
++        setColor(color)
++        stroke?.let { setStroke(context.dp(2), it) }
++    }
++
++    private fun label(text: String, color: Int = theme.candidateTextColor) = TextView(context).apply {
++        this.text = text
++        textSize = 17f
++        setTextColor(color)
++        gravity = Gravity.CENTER
++        isSingleLine = true
++    }
++
++    /** Drawn smaller than it is: the whole height of the row reacts to a touch. */
++    private fun chip(text: String, color: Int, shape: Drawable, onTap: () -> Unit) = label(text, color).apply {
++        minWidth = row
++        shape(shape)
++        setPadding(context.dp(12), 0, context.dp(12), 0)
++        setOnClickListener {
++            InputFeedbacks.hapticFeedback(this)
++            onTap()
++        }
++    }
++
++    private fun TextView.shape(shape: Drawable) {
++        background = InsetDrawable(
++            RippleDrawable(ColorStateList.valueOf(theme.keyPressHighlightColor), shape, null),
++            context.dp(2), context.dp(5), context.dp(2), context.dp(5)
++        )
++    }
++
++    /** The one that is in use, or the one being edited, is filled. */
++    private fun TextView.mark(selected: Boolean, changed: Boolean = false) {
++        isSelected = selected
++        setTextColor(if (selected) theme.genericActiveForegroundColor else theme.candidateTextColor)
++        shape(
++            if (selected) fill(theme.genericActiveBackgroundColor)
++            else fill(faint, theme.genericActiveBackgroundColor.takeIf { changed })
++        )
++        // A new background brings its own, empty, padding.
++        setPadding(context.dp(12), 0, context.dp(12), 0)
++    }
++
++    /** Aligned by its edges: texts of different size would push each other out of the row. */
++    private fun line(start: Int = 0, end: Int = 0) = LinearLayout(context).apply {
++        isBaselineAligned = false
++        setPadding(context.dp(start), 0, context.dp(end), 0)
++    }
++
++    private fun scroll(content: View) = HorizontalScrollView(context).apply {
++        isHorizontalScrollBarEnabled = false
++        isHorizontalFadingEdgeEnabled = true // more to the side
++        setFadingEdgeLength(context.dp(24))
++        isFillViewport = true
++        addView(content, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
++    }
++
++    private val sentence = line(8, 8).apply { id = R.id.voice_sentence }
++    private val sentenceScroll = scroll(sentence)
++    private val options = line().apply { id = R.id.voice_options }
++    private val optionsScroll = scroll(options)
++    private val optionsRow = line(8, 4)
++
++    private val drop = chip("删除", theme.candidateTextColor, fill(0, faint)) {
++        val revision = revision ?: return@chip
++        if (revision.focus?.chosen == null) revision.choose(0) else revision.drop()
++        draw()
++    }.apply { textSize = 15f }
++
++    private val hint = label("", theme.candidateCommentColor).apply {
++        textSize = 14f
++        ellipsize = TextUtils.TruncateAt.END
++        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
++    }
++    private val restore = chip("恢复原句", theme.candidateTextColor, fill(faint)) {
++        revision?.restore()
++        draw()
++    }.apply { textSize = 15f }
++    private val confirm = chip(
++        "上屏", theme.genericActiveForegroundColor, fill(theme.genericActiveBackgroundColor)
++    ) { onConfirm() }
++    private val dismiss = chip("取消", theme.candidateTextColor, fill(0)) { onCancel() }.apply { textSize = 15f }
++
++    init {
++        id = R.id.voice_review
++        visibility = GONE
++        orientation = VERTICAL
++        isClickable = true
++        // Picture themes have translucent bars, and here the app would show through.
++        setBackgroundColor(
++            ColorUtils.compositeColors(theme.barColor, ColorUtils.setAlphaComponent(theme.backgroundColor, 0xff))
++        )
++        optionsRow.addView(optionsScroll, LayoutParams(0, row, 1f))
++        optionsRow.addView(drop, context.dp(72), row)
++        addView(optionsRow, LayoutParams.MATCH_PARENT, row)
++        // A landscape window has no height to spare, but a wide row.
++        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
++        val actions = line(4, 4)
++        if (!wide) addView(sentenceScroll, LayoutParams.MATCH_PARENT, row)
++        addView(actions, LayoutParams.MATCH_PARENT, row)
++        actions.addView(dismiss, context.dp(64), row)
++        if (wide) actions.addView(sentenceScroll, LayoutParams(0, row, 1f))
++        // Only one of the two is there at a time.
++        for (view in listOf(hint, restore)) {
++            actions.addView(view, if (wide) LayoutParams(context.dp(128), row) else LayoutParams(0, row, 1f))
++        }
++        actions.addView(confirm, context.dp(120), row)
++    }
++
++    fun show(revision: VoiceRevision) {
++        this.revision = revision
++        ViewCompat.setAccessibilityPaneTitle(this, "确认语音结果：${revision.original}")
++        split()
++        sentenceScroll.scrollTo(0, 0)
++        alpha = 0f
++        visibility = VISIBLE
++        animate().alpha(1f).setDuration(120)
++    }
++
++    fun hide() {
++        animate().cancel()
++        visibility = GONE
++        // The words belong to whoever spoke them; don't keep them in hidden views.
++        revision = null
++        words = emptyList()
++        offered = null
++        sentence.removeAllViews()
++        options.removeAllViews()
++        ViewCompat.setAccessibilityPaneTitle(this, null)
++    }
++
++    /** Dictating again now would lose a sentence that was not confirmed. */
++    fun remind() {
++        restore.isVisible = false
++        hint.isVisible = true
++        hint.text = "先上屏或取消"
++    }
++
++    /** Lays the sentence out, again once its words are known. */
++    fun split() {
++        val revision = revision ?: return
++        sentence.removeAllViews()
++        if (revision.pieces.isEmpty()) sentence.addView(label(revision.original), height())
++        words = revision.pieces.mapNotNull { piece ->
++            val word = if (piece.selectable) chip(piece.text, theme.candidateTextColor, fill(faint)) {
++                revision.pick(piece)
++                draw()
++            } else label(piece.text)
++            sentence.addView(word, height())
++            (piece to word).takeIf { piece.selectable }
++        }
++        draw()
++    }
++
++    fun draw() {
++        val revision = revision ?: return
++        restore.isVisible = revision.changed
++        hint.isVisible = !revision.changed
++        hint.text = if (words.isEmpty()) "空格上屏" else "点词可改，空格上屏"
++        for ((piece, word) in words) {
++            val dropped = piece.chosen == null
++            val text = if (dropped) piece.options[0] else piece.text
++            if (word.text.toString() != text) word.text = text
++            word.mark(piece === revision.focus, piece.changed)
++            word.paint.isStrikeThruText = dropped
++            ViewCompat.setStateDescription(word, when {
++                dropped -> "已删除"
++                piece.changed -> "已改，原文 ${piece.options[0]}"
++                else -> "可修改"
++            })
++        }
++        drawOptions(revision)
++    }
++
++    private fun drawOptions(revision: VoiceRevision) {
++        val piece = revision.focus
++        optionsRow.isVisible = piece != null
++        if (piece !== offered) {
++            offered = piece
++            options.removeAllViews()
++            optionsScroll.scrollTo(0, 0)
++            piece?.options?.forEachIndexed { index, text ->
++                val option = chip(text, theme.candidateTextColor, fill(faint)) {
++                    revision.choose(index)
++                    draw()
++                }
++                if (index == 0) ViewCompat.setStateDescription(option, "原文")
++                options.addView(option, height())
++            }
++            // Keep some of the sentence visible on both sides of the word.
++            words.find { it.first === piece }?.second?.let { word ->
++                sentenceScroll.post {
++                    sentenceScroll.smoothScrollTo(word.left - (sentenceScroll.width - word.width) / 2, 0)
++                }
++            }
++        }
++        if (piece == null) return
++        for (index in piece.options.indices) (options.getChildAt(index) as TextView).mark(index == piece.chosen)
++        drop.text = if (piece.chosen == null) "恢复" else "删除"
++    }
++
++    private fun height() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
++
++    companion object {
++        const val ROW = 48
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceRevision.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceRevision.kt
+new file mode 100644
+index 0000000..7345aeb
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/input/voice/VoiceRevision.kt
+@@ -0,0 +1,58 @@
++/*
++ * SPDX-FileCopyrightText: 2026 Rime Flow contributors
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++package org.fcitx.fcitx5.android.input.voice
++
++/** What the user makes of one recognized sentence. Nothing changes unless they pick it. */
++internal class VoiceRevision(val original: String) {
++    /** [options] starts with what was recognized. */
++    class Piece(val options: List<String>, val selectable: Boolean) {
++        /** Null once the word was dropped. */
++        var chosen: Int? = 0
++            internal set
++        val text get() = chosen?.let(options::get).orEmpty()
++        val changed get() = chosen != 0
++    }
++
++    /** Empty until the engine has split the sentence, or when there is nothing to pick. */
++    var pieces = emptyList<Piece>()
++        private set
++    var focus: Piece? = null
++        private set
++
++    val text get() = if (pieces.isEmpty()) original else pieces.joinToString("") { it.text }
++    val changed get() = pieces.any { it.changed }
++
++    /** Takes [NativeVoice.choices], but only if its pieces still add up to the sentence. */
++    fun load(fields: String): Boolean {
++        if (fields.isEmpty() || pieces.isNotEmpty()) return false
++        val split = fields.split('\t').map {
++            val parts = it.split('\u001f')
++            if (parts.size < 2) return false
++            Piece(parts.drop(1), selectable = parts[0] == "1")
++        }
++        if (split.joinToString("") { it.text } != original) return false
++        pieces = split
++        return true
++    }
++
++    /** Picks a word; picking it again puts it down. */
++    fun pick(piece: Piece) {
++        if (piece.selectable) focus = piece.takeIf { it !== focus }
++    }
++
++    fun choose(option: Int) {
++        focus?.let { if (option in it.options.indices) it.chosen = option }
++    }
++
++    fun drop() {
++        focus?.chosen = null
++    }
++
++    /** Back to the sentence as recognized. */
++    fun restore() {
++        pieces.forEach { it.chosen = 0 }
++        focus = null
 +    }
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/AboutFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/AboutFragment.kt
@@ -5886,10 +6397,10 @@ index fa9bc4e..0250d0e 100644
 +    <string name="flow_option_off">關</string>
  </resources>
 diff --git a/app/src/main/res/values/keyboard_26_ids.xml b/app/src/main/res/values/keyboard_26_ids.xml
-index e296d9f..919ee93 100644
+index e296d9f..e8ff2c2 100644
 --- a/app/src/main/res/values/keyboard_26_ids.xml
 +++ b/app/src/main/res/values/keyboard_26_ids.xml
-@@ -3,6 +3,7 @@
+@@ -3,8 +3,12 @@
      <item name="button_caps" type="id"/>
      <item name="button_backspace" type="id"/>
      <item name="button_quickphrase" type="id"/>
@@ -5897,6 +6408,12 @@ index e296d9f..919ee93 100644
      <item name="button_lang" type="id"/>
      <item name="button_space" type="id"/>
      <item name="button_punctuation" type="id"/>
+     <item name="button_return" type="id"/>
++    <item name="voice_review" type="id"/>
++    <item name="voice_sentence" type="id"/>
++    <item name="voice_options" type="id"/>
+ </resources>
+\ No newline at end of file
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index fe1fd3a..23b9c41 100644
 --- a/app/src/main/res/values/strings.xml
@@ -5991,6 +6508,80 @@ index c2f1e53..bc80ebc 100644
      <exclude
          domain="file"
          path="usr" />
+diff --git a/app/src/test/java/org/fcitx/fcitx5/android/input/voice/VoiceRevisionTest.kt b/app/src/test/java/org/fcitx/fcitx5/android/input/voice/VoiceRevisionTest.kt
+new file mode 100644
+index 0000000..a73410d
+--- /dev/null
++++ b/app/src/test/java/org/fcitx/fcitx5/android/input/voice/VoiceRevisionTest.kt
+@@ -0,0 +1,68 @@
++/*
++ * SPDX-FileCopyrightText: 2026 Rime Flow contributors
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++package org.fcitx.fcitx5.android.input.voice
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class VoiceRevisionTest {
++    private val sentence = "先看 comit，再看 API。"
++
++    private fun loaded() = VoiceRevision(sentence).apply {
++        assertTrue(load("0|先看 \t1|comit|commit|comet\t0|，再看 \t1|API\t0|。".replace('|', '\u001f')))
++    }
++
++    @Test
++    fun keepsTheOriginalUntilSomethingIsPicked() {
++        assertEquals(sentence, VoiceRevision(sentence).text)
++        val revision = loaded()
++        assertEquals(sentence, revision.text)
++        revision.pick(revision.pieces[1])
++        assertEquals(sentence, revision.text)
++        assertFalse(revision.changed)
++    }
++
++    @Test
++    fun keepsEarlierChangesAndRestoresThemTogether() {
++        val revision = loaded()
++        revision.pick(revision.pieces[1])
++        revision.choose(1)
++        revision.pick(revision.pieces[3])
++        revision.drop()
++        assertEquals("先看 commit，再看 。", revision.text)
++        revision.choose(0)
++        assertEquals("先看 commit，再看 API。", revision.text)
++        revision.choose(9)
++        assertEquals("先看 commit，再看 API。", revision.text)
++        revision.restore()
++        assertEquals(sentence, revision.text)
++        assertFalse(revision.changed)
++        assertNull(revision.focus)
++    }
++
++    @Test
++    fun onlyPicksMarkedWords() {
++        val revision = loaded()
++        revision.pick(revision.pieces[0])
++        assertNull(revision.focus)
++        revision.drop()
++        revision.choose(1)
++        assertEquals(sentence, revision.text)
++        revision.pick(revision.pieces[1])
++        revision.pick(revision.pieces[1])
++        assertNull(revision.focus)
++    }
++
++    @Test
++    fun refusesPiecesOfAnotherSentence() {
++        val revision = VoiceRevision(sentence)
++        for (fields in listOf("", "1", "1\u001fcomit", "先看")) assertFalse(revision.load(fields))
++        assertTrue(revision.pieces.isEmpty())
++        assertEquals(sentence, revision.text)
++    }
++}
 diff --git a/build-logic/convention/src/main/kotlin/Versions.kt b/build-logic/convention/src/main/kotlin/Versions.kt
 index 51ae91d..533bbda 100644
 --- a/build-logic/convention/src/main/kotlin/Versions.kt

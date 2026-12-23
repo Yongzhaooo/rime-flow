@@ -111,7 +111,7 @@ fn recognize(asr: &Asr, session: &Session, keeper: Option<&Keeper>, lexicon: &Le
         if let Some(keeper) = keeper.filter(|_| !recognized.is_empty()) {
             keeper.offer(session.id, heard, &recognized, &text);
         }
-        let all_words = recognized.chars().nth(20).is_none();
+        let all_words = revise::all_words(&recognized);
         if all_words != text.chars().nth(20).is_none() {
             say("editable", session.id, if all_words { "1" } else { "0" });
         }
@@ -129,20 +129,12 @@ fn recognize(asr: &Asr, session: &Session, keeper: Option<&Keeper>, lexicon: &Le
         );
         // Not worth holding the sentence back for.
         if !cancelled() {
-            let pieces = revisions(lexicon, &text, &terms, all_words);
+            let pieces = lexicon.revisions(&text, &terms, all_words);
             if !pieces.is_empty() && !cancelled() {
                 let pieces: Vec<_> = pieces.iter().map(Piece::to_field).collect();
                 say("choices", session.id, &pieces.join("\t"));
             }
         }
-    }
-}
-
-fn revisions(lexicon: &Lexicon, text: &str, terms: &[String], all_words: bool) -> Vec<Piece> {
-    if all_words {
-        lexicon.pieces(text, terms)
-    } else {
-        lexicon.english_pieces(text, terms)
     }
 }
 
@@ -294,12 +286,7 @@ fn replay(
         let terms = asr.terms();
         let text = names::write(&clean::candidate(&recognized), &terms);
         let spent = clock.elapsed().as_millis();
-        let pieces = revisions(
-            &lexicon,
-            &text,
-            &terms,
-            recognized.chars().nth(20).is_none(),
-        );
+        let pieces = lexicon.revisions(&text, &terms, revise::all_words(&recognized));
         let pieces: Vec<_> = pieces
             .iter()
             .map(|p| p.to_field().replace('\u{1f}', "/"))

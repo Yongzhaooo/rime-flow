@@ -57,7 +57,7 @@
 
 ## R9-VOICE · 桌面实验与 Android 正式前端
 
-Linux 和 Windows 按住说话、松开出候选、确认才上屏；Android 使用 fcitx5-android，长按空格或点击麦克风后整句上屏。[架构](docs/architecture.md#语音输入)共用 Rust 语音核心，平台前端各自负责录音、手势和确认。Trime 只保留历史记录。
+Linux 和 Windows 按住说话、松开出候选、确认才上屏；Android 使用 fcitx5-android，长按空格或点击麦克风，松开后可点词修改，确认才上屏。[架构](docs/architecture.md#语音输入)共用 Rust 语音核心，平台前端各自负责录音、手势和确认。Trime 只保留历史记录。
 
 - [x] **先查两个前提。** 常用应用切窗、切标签和关窗时发出失焦事件；话音未落就松键不丢句尾。见[验证记录](docs/verification.md#语音输入第一版)。
 - [x] **实现[核心与插件](voice/README.md)。** 隔离环境中短句松键到候选 P95 为 81 ms（启用词表和选词），防误投用例全部通过。

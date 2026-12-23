@@ -27,12 +27,15 @@ fi
 
 # Build the isolated consumer using only SDK tools. The APK under test stays unchanged.
 work=$(mktemp -d "$out/temp.XXXXXXXX")
+audio=-no-audio
 export ANDROID_AVD_HOME=$work/avd
 name=flow-${work##*.}
 port=${FLOW_EMULATOR_PORT:-5582}
 serial=emulator-$port
 emu_pid=
+cue_pid=
 cleanup() {
+    if [[ -n $cue_pid ]]; then kill "$cue_pid" 2>/dev/null || true; fi
     if [[ -n $emu_pid ]]; then
         kill "$emu_pid" 2>/dev/null || true
         wait "$emu_pid" || true
@@ -47,6 +50,11 @@ if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
     "$bt/d8" --lib "$platform" --min-api 30 --output "$work/voice.jar" \
         "$work/classes/org/fcitx/fcitx5/android/input/voice/NativeVoice.class"
     uv run -q --no-project --with espeakng-loader==0.2.4 python -B "$here/speech.py" "$work"
+    # The emulated microphone plays this file, started over on request. No audio device is opened.
+    ffmpeg -v error -f s16le -ac 1 -ar 16000 -i "$work/sample.pcm" -af adelay=4000,apad=pad_dur=60 \
+        -ar 44100 -ac 2 "$work/mic.wav"
+    export QEMU_AUDIO_DRV=wav QEMU_WAV_IN_PATH=$work/mic.wav QEMU_WAV_PATH=/dev/null
+    audio=-allow-host-audio
 fi
 "$bt/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" -o "$work/editor.apk"
 jar uf "$work/editor.apk" -C "$work" classes.dex
@@ -58,7 +66,7 @@ if adb devices | grep -q "^${serial}[[:space:]]"; then
     echo "$serial is already in use" >&2; exit 1
 fi
 avdmanager create avd -n "$name" -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 <<<no > "$out/avd.log"
-emulator -avd "$name" -port "$port" -no-window -no-audio -no-snapshot -no-boot-anim \
+emulator -avd "$name" -port "$port" -no-window "$audio" -no-snapshot -no-boot-anim \
     -gpu swiftshader_indirect -no-metrics > "$out/emulator.log" 2>&1 &
 emu_pid=$!
 device() { adb -s "$serial" "$@"; }
@@ -110,6 +118,8 @@ exercise() {
         return 1
     fi
     case $mode in
+        *voice-review) for shot in review options dropped; do
+            device pull "/sdcard/Android/data/net.rimeflow.check/files/voice-$shot.png" "$out/$label-$shot.png"; done ;;
         voice-*|privacy-*|settings-*|clips-*|edit|photo-import-*|photo-toggle|benchmark) ;;
         *) device pull "$screenshot" "$out/$label.png" ;;
     esac
@@ -210,10 +220,12 @@ if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
     done
     device push "$work/voice.jar" "$work/sample.pcm" "$work/tail.pcm" /data/local/tmp/ >/dev/null
     device shell chmod 444 /data/local/tmp/voice.jar
+    unzip -q "$apk" 'assets/usr/share/rime-data/dicts/*' assets/usr/share/rime-data/mixed-input/english.tsv -d "$work/words"
+    device push "$work/words/assets/usr/share/rime-data" /data/local/tmp/words >/dev/null
     package=$(device shell pm path io.github.yongzhaooo.rimeflow)
     lib=${package#package:}
-    if ! device shell "CLASSPATH=/data/local/tmp/voice.jar app_process /system/bin org.fcitx.fcitx5.android.input.voice.NativeVoice ${lib%/*}/lib/x86_64 /data/local/tmp/test-model /sdcard/Android/data/io.github.yongzhaooo.rimeflow/files/data/rime /data/local/tmp/sample.pcm /data/local/tmp/tail.pcm" | tee "$out/voice-jni.log"; then
-        device logcat -d -b crash > "$out/crash.log"
+    if ! device shell "CLASSPATH=/data/local/tmp/voice.jar app_process /system/bin org.fcitx.fcitx5.android.input.voice.NativeVoice ${lib%/*}/lib/x86_64 /data/local/tmp/test-model /sdcard/Android/data/io.github.yongzhaooo.rimeflow/files/data/rime /data/local/tmp/sample.pcm /data/local/tmp/tail.pcm /data/local/tmp/words" | tee "$out/voice-jni.log"; then
+        device logcat -d -b crash | tee "$out/crash.log"
         exit 1
     fi
     [[ $(grep -c '^JNI -0ms: ' "$out/voice-jni.log") == 2 && $(grep -c '^JNI -300ms: ' "$out/voice-jni.log") == 2 ]]
@@ -224,6 +236,31 @@ fi
 device root
 timeout 30 adb -s "$serial" wait-for-device
 [[ $(device shell id -u) == 0 && $(device emu avd name | head -1 | tr -d '\r') == "$name" ]]
+
+if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
+    # Speak, correct and confirm through the real microphone path, with the model where the
+    # app looks for it. Files pushed by the shell belong to it, so hand them over.
+    model=/data/media/0/Android/data/io.github.yongzhaooo.rimeflow/files/voice-model
+    device shell am force-stop io.github.yongzhaooo.rimeflow
+    device shell "rm -rf $model && cp -r /data/local/tmp/test-model $model &&
+        chown -R \$(stat -c %u /data/data/io.github.yongzhaooo.rimeflow):ext_data_rw $model && chmod 2770 $model"
+    device shell pm grant io.github.yongzhaooo.rimeflow android.permission.RECORD_AUDIO
+    device shell am start -W -n "$main"
+    exercise voice-on voice-ready
+    device shell input keyevent KEYCODE_HOME
+    device shell ime set "$ime" # Stopping the app made the system pick another keyboard.
+    adb -s "$serial" logcat -v raw -T 1 -s FlowMic:I </dev/null |
+        while read -r line; do if [[ $line == speak ]]; then device emu avd rewindaudio </dev/null; fi; done > "$out/cues.log" &
+    cue_pid=$!
+    exercise voice-review
+    device shell wm size "$((height * 9 / 10))x$((width * 9 / 10))"
+    exercise landscape-voice-review
+    device shell wm size reset
+    device shell cat /data/user/0/io.github.yongzhaooo.rimeflow/no_backup/voice.log > "$out/voice.log"
+    device shell am start -W -n "$main"
+    exercise voice-off voice-done
+    device shell input keyevent KEYCODE_HOME
+fi
 check_history() {
     local phase=$1
     local dir=$work/$phase

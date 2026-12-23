@@ -156,6 +156,8 @@ public final class KeyboardCheck extends Instrumentation {
                 runOnMainSync(() -> selectionStart = editor.field.length());
                 if (selectionStart != 0) throw new AssertionError("Cancelled voice committed text");
                 passed.add("microphone opened, cancel left the editor empty");
+            } else if (mode.equals("voice-review") || mode.equals("landscape-voice-review")) {
+                voiceReview();
             } else if (mode.equals("benchmark")) {
                 benchmark(result, launch);
             } else if (mode.startsWith("photo-import-")) {
@@ -540,6 +542,210 @@ public final class KeyboardCheck extends Instrumentation {
             report(result, sample[0] + "_candidate", keys);
             report(result, sample[0] + "_confirm", confirms);
         }
+    }
+
+    private String spoken;
+
+    /** Holds space while run.sh plays the synthetic sentence into the emulated microphone. */
+    private void dictate() {
+        Rect space = key("#button_space");
+        long start = SystemClock.uptimeMillis();
+        event(start, MotionEvent.ACTION_DOWN, space.centerX(), space.centerY());
+        key("正在听，上滑取消");
+        android.util.Log.i("FlowMic", "speak");
+        long deadline = SystemClock.uptimeMillis() + 20000;
+        while (!heard("window")) { // the preview shows the last letters
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Nothing was heard");
+            SystemClock.sleep(80);
+        }
+        SystemClock.sleep(300);
+        event(start, MotionEvent.ACTION_UP, space.centerX(), space.centerY());
+        key("#voice_review");
+        key("open"); // the dictionaries are in, words can be picked
+        expect("nothing inserted before confirming", committed);
+        // The emulated microphone drops samples, so the start and the period vary. This check is
+        // about what happens to the words, NativeVoice.java about which ones are recognized.
+        spoken = String.join("", texts("voice_sentence"));
+        if (!spoken.contains("open the window")) throw new AssertionError("Heard: " + spoken);
+    }
+
+    private boolean heard(String word) {
+        AccessibilityNodeInfo root = keyboard();
+        if (root == null) return false;
+        for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("正在听 · ")) {
+            if (String.valueOf(node.getText()).contains(word)) return true;
+        }
+        return false;
+    }
+
+    private String committed = "";
+
+    private List<String> texts(String id) {
+        List<String> texts = new ArrayList<>();
+        AccessibilityNodeInfo root = keyboard();
+        if (root == null) return texts;
+        for (AccessibilityNodeInfo row : root.findAccessibilityNodeInfosByViewId(FLOW + ":id/" + id)) {
+            for (int i = 0; i < row.getChildCount(); i++) {
+                AccessibilityNodeInfo child = row.getChild(i);
+                if (child != null) texts.add(String.valueOf(child.getText()));
+            }
+        }
+        return texts;
+    }
+
+    private void sentence(String expected) {
+        String shown = "";
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        do {
+            shown = String.join("", texts("voice_sentence"));
+            if (shown.equals(expected)) return;
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Sentence: expected <" + expected + "> got <" + shown + ">");
+    }
+
+    private Rect child(String id, String text) {
+        for (AccessibilityNodeInfo row : keyboard().findAccessibilityNodeInfosByViewId(FLOW + ":id/" + id)) {
+            for (int i = 0; i < row.getChildCount(); i++) {
+                AccessibilityNodeInfo child = row.getChild(i);
+                if (child == null || !text.contentEquals(child.getText())) continue;
+                Rect bounds = new Rect();
+                child.getBoundsInScreen(bounds);
+                return bounds;
+            }
+        }
+        throw new AssertionError("Missing " + text + " in " + id);
+    }
+
+    private void gone(String id) {
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        do {
+            AccessibilityNodeInfo root = keyboard();
+            boolean shown = false;
+            if (root != null) for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByViewId(FLOW + ":id/" + id)) {
+                shown |= node.isVisibleToUser();
+            }
+            if (!shown) return;
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Still visible: " + id);
+    }
+
+    private void snapshotRaw(String name) throws IOException, TimeoutException {
+        ui.waitForIdle(300, 5000);
+        Bitmap screen = ui.takeScreenshot();
+        saveScreenshot(screen, name);
+        screen.recycle();
+    }
+
+    /** Dictation is confirmed, corrected or dropped by touch; nothing reaches the editor before. */
+    private void voiceReview() throws TimeoutException, IOException {
+        boolean landscape = mode.startsWith("landscape");
+        float dp = getTargetContext().getResources().getDisplayMetrics().density;
+        ui.waitForIdle(500, 10000);
+        Rect space = key("#button_space"), letter = key("Q");
+        dictate();
+        if (!space.equals(key("#button_space")) || !letter.equals(key("Q"))) throw new AssertionError("Keys moved");
+        ui.waitForIdle(500, 5000);
+        snapshotRaw("voice-review");
+        for (String label : new String[]{"上屏", "取消", "open"}) {
+            Rect target = key(label);
+            if (Math.round(target.height() / dp) < 48 || Math.round(target.width() / dp) < 48) {
+                throw new AssertionError("Small touch target " + label + ": " + target);
+            }
+        }
+        Rect word = child("voice_sentence", "open"), confirm = key("上屏");
+        tap(word);
+        key("#voice_options");
+        ui.waitForIdle(200, 2000);
+        List<String> offered = texts("voice_options");
+        if (offered.size() < 2 || !offered.get(0).equals("open")) throw new AssertionError("Options: " + offered);
+        String other = offered.get(1);
+        if (child("voice_sentence", "open").top != word.top || !confirm.equals(key("上屏"))) {
+            throw new AssertionError("Sentence moved under the thumb");
+        }
+        sentence(spoken);
+        tap(child("voice_options", other));
+        sentence(spoken.replace("open", other));
+        snapshotRaw("voice-options");
+        tap(child("voice_sentence", "window"));
+        ui.waitForIdle(200, 2000);
+        tap("删除");
+        key("恢复");
+        snapshotRaw("voice-dropped");
+        tap("恢复原句");
+        gone("voice_options");
+        sentence(spoken);
+        expect("words replaced, dropped and restored without touching the editor", committed);
+
+        tap(child("voice_sentence", "open"));
+        ui.waitForIdle(200, 2000);
+        tap(child("voice_options", other));
+        tap(child("voice_sentence", "window"));
+        ui.waitForIdle(200, 2000);
+        tap(key("#button_backspace")); // drops the picked word, not text of the application
+        tap(space);
+        gone("voice_review");
+        committed += spoken.replace("open", other).replace("window", "");
+        expect("space confirms both changes once", committed);
+        if (landscape) return;
+
+        dictate();
+        long start = SystemClock.uptimeMillis();
+        event(start, MotionEvent.ACTION_DOWN, space.centerX(), space.centerY());
+        key("先上屏或取消");
+        event(start, MotionEvent.ACTION_UP, space.centerX(), space.centerY());
+        tap(key("#button_backspace"));
+        sentence(spoken);
+        Rect button = key("上屏");
+        tap(button);
+        tap(button);
+        gone("voice_review");
+        committed += spoken;
+        expect("a second dictation cannot replace the first, a double tap inserts once", committed);
+
+        dictate();
+        tap("取消");
+        gone("voice_review");
+        expect("cancel inserts nothing", committed);
+
+        dictate();
+        tap("N");
+        gone("voice_review");
+        tap("I");
+        tap("你");
+        committed += "你";
+        expect("typing drops the sentence and still types", committed);
+
+        dictate();
+        runOnMainSync(() -> {
+            editor.field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            editor.field.setSelection(editor.field.length()); // changing the type moved it
+            editor.getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(editor.field);
+        });
+        gone("voice_review");
+        expect("a password field drops the sentence", committed);
+        start = SystemClock.uptimeMillis();
+        event(start, MotionEvent.ACTION_DOWN, space.centerX(), space.centerY());
+        SystemClock.sleep(1500);
+        if (visible(keyboard(), "正在听，上滑取消", "正在准备麦克风…") != null) throw new AssertionError("Recording a password");
+        event(start, MotionEvent.ACTION_UP, space.centerX(), space.centerY());
+        runOnMainSync(() -> {
+            editor.field.setInputType(InputType.TYPE_CLASS_TEXT);
+            editor.field.setSelection(editor.field.length());
+            editor.getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(editor.field);
+        });
+        ui.waitForIdle(500, 5000);
+
+        dictate();
+        goHome();
+        // The same editor comes back with its text.
+        getTargetContext().startActivity(new Intent(getTargetContext(), Editor.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        awaitEditorFocus();
+        key("分词");
+        gone("voice_review");
+        expect("leaving the window drops the sentence", committed);
     }
 
     private String candidateRow() {

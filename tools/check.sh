@@ -22,6 +22,12 @@ cargo test --locked
 step 'Voice core'
 (cd voice/core && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
 
+# Built for this machine, sharing what the core just built. No JVM is started.
+step 'Voice bridge for Android'
+(cd voice/android && cargo fmt --check &&
+  cargo clippy --locked --all-targets --target-dir ../core/target -- -D warnings &&
+  cargo test --locked --target-dir ../core/target)
+
 # Its Windows-only code is unused elsewhere, so clippy would only report that.
 step 'Voice frontend for Windows'
 (cd voice/windows && cargo fmt --check && cargo test --locked)

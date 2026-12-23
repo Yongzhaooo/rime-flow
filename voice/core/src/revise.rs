@@ -3,7 +3,8 @@
 //!
 //! Chinese comes from the Rime dictionaries already on the machine, names from `terms.tsv`.
 use crate::bpe::is_han;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 /// With the original in front this fills the number keys.
@@ -12,6 +13,12 @@ const LONGEST: usize = 4;
 /// Rarer words of the big shared dictionaries only take up memory. Not higher: a misheard word is
 /// often written as a rare one, and must be recognized as a word to be replaced.
 const COMMON: u32 = 200;
+
+/// Whether a result is short enough to edit every word. Takes the text as recognized, before
+/// cleanup and spelling changed its length.
+pub fn all_words(recognized: &str) -> bool {
+    recognized.chars().nth(20).is_none()
+}
 
 /// A stretch of the sentence. All pieces joined give the sentence back.
 #[derive(Debug, PartialEq)]
@@ -27,40 +34,58 @@ impl Piece {
     }
 }
 
+/// Where a word starts in [`Lexicon::strings`], and the bytes of its text and of its sound.
 struct Word {
-    text: Box<str>,
-    /// Toneless syllables.
-    sound: Box<str>,
+    start: u32,
+    text: u8,
+    sound: u8,
     weight: u32,
 }
 
+/// The shared dictionaries have close to a million words. An allocation for every string and
+/// map entry took 280 MB, too much for a phone keyboard, so all of them share a few arrays.
 #[derive(Default)]
 pub struct Lexicon {
+    /// The text of each word, followed by its toneless syllables.
+    strings: String,
     words: Vec<Word>,
-    by_text: HashMap<Box<str>, u32>,
-    /// Words whose vowels agree; the consonants are compared when asked.
-    by_finals: HashMap<Box<str>, Vec<u32>>,
+    /// Hash of the text and the word's index, sorted.
+    by_text: Vec<(u32, u32)>,
+    /// The same for the vowels; the consonants are compared when asked.
+    by_finals: Vec<(u32, u32)>,
     english: HashMap<u8, Vec<(String, u32)>>,
 }
 
 impl Lexicon {
     /// `rime` is a Rime user directory. Whatever is missing there is simply not offered.
     pub fn load(rime: &Path) -> Self {
+        Self::load_layered(&[rime])
+    }
+
+    /// Like Rime itself, a file in an earlier directory hides the same file in later ones.
+    pub fn load_layered(directories: &[&Path]) -> Self {
         let mut lexicon = Self::default();
-        for (directory, least) in [(rime.to_owned(), 0), (rime.join("dicts"), COMMON)] {
-            let mut files: Vec<_> = std::fs::read_dir(directory)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.to_string_lossy().ends_with(".dict.yaml"))
-                .collect();
-            files.sort();
-            for text in files.iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
+        for (sub, least) in [("", 0), ("dicts", COMMON)] {
+            let mut files = BTreeMap::new();
+            for entry in directories
+                .iter()
+                .filter_map(|d| std::fs::read_dir(d.join(sub)).ok())
+                .flat_map(|entries| entries.flatten())
+            {
+                if entry.file_name().to_string_lossy().ends_with(".dict.yaml") {
+                    files.entry(entry.file_name()).or_insert(entry.path());
+                }
+            }
+            for text in files
+                .values()
+                .filter_map(|f| std::fs::read_to_string(f).ok())
+            {
                 lexicon.add(&text, least);
             }
         }
-        let english = std::fs::read_to_string(rime.join("mixed-input/english.tsv"));
+        let english = directories
+            .iter()
+            .find_map(|d| std::fs::read_to_string(d.join("mixed-input/english.tsv")).ok());
         for line in english.unwrap_or_default().lines() {
             let Some((word, count)) = line.split_once('\t') else {
                 continue;
@@ -73,7 +98,49 @@ impl Lexicon {
                     .push((word.to_owned(), count));
             }
         }
+        lexicon.index();
         lexicon
+    }
+
+    /// Makes the added words findable.
+    fn index(&mut self) {
+        let sorted = |key: &dyn Fn(&Word) -> u32| {
+            let mut all: Vec<_> = (0u32..)
+                .zip(&self.words)
+                .map(|(i, w)| (key(w), i))
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        let by_text = sorted(&|w| hash(self.text(w)));
+        let by_finals = sorted(&|w| hash(&finals(self.sound(w))));
+        (self.by_text, self.by_finals) = (by_text, by_finals);
+        self.words.shrink_to_fit();
+        self.strings.shrink_to_fit();
+    }
+
+    fn text(&self, word: &Word) -> &str {
+        &self.strings[word.start as usize..][..word.text.into()]
+    }
+
+    fn sound(&self, word: &Word) -> &str {
+        &self.strings[word.start as usize + usize::from(word.text)..][..word.sound.into()]
+    }
+
+    /// Words that may have this key. Different keys can share a hash, so compare again.
+    fn hashed<'a>(&'a self, index: &'a [(u32, u32)], key: &str) -> impl Iterator<Item = &'a Word> {
+        let key = hash(key);
+        index[index.partition_point(|&(h, _)| h < key)..]
+            .iter()
+            .take_while(move |&&(h, _)| h == key)
+            .map(|&(_, i)| &self.words[i as usize])
+    }
+
+    /// The most frequent reading of a word.
+    fn find(&self, text: &str) -> Option<&Word> {
+        self.hashed(&self.by_text, text)
+            .filter(|w| self.text(w) == text)
+            .reduce(|best, w| if w.weight > best.weight { w } else { best })
     }
 
     fn add(&mut self, dictionary: &str, least: u32) {
@@ -96,22 +163,30 @@ impl Lexicon {
                 continue;
             }
             let sound = code.chars().map(toneless).collect::<String>();
-            let index = self.words.len() as u32;
-            let finals = finals(&sound);
-            self.by_finals.entry(finals.into()).or_default().push(index);
-            let best = self.by_text.entry(text.into()).or_insert(index);
-            if self
-                .words
-                .get(*best as usize)
-                .is_some_and(|w| w.weight < weight)
-            {
-                *best = index;
-            }
+            let (Ok(start), Ok(text_len), Ok(sound_len)) = (
+                self.strings.len().try_into(),
+                text.len().try_into(),
+                sound.len().try_into(),
+            ) else {
+                continue;
+            };
+            self.strings.push_str(text);
+            self.strings.push_str(&sound);
             self.words.push(Word {
-                text: text.into(),
-                sound: sound.into(),
+                start,
+                text: text_len,
+                sound: sound_len,
                 weight,
             });
+        }
+    }
+
+    /// What a frontend offers for one result: every word, or only the English spans.
+    pub fn revisions(&self, text: &str, terms: &[String], all_words: bool) -> Vec<Piece> {
+        if all_words {
+            self.pieces(text, terms)
+        } else {
+            self.english_pieces(text, terms)
         }
     }
 
@@ -166,8 +241,8 @@ impl Lexicon {
         for end in 1..=chars.len() {
             let options = (end.saturating_sub(longest)..end).filter_map(|start| {
                 let text: String = chars[start..end].iter().collect();
-                let cost = match self.by_text.get(text.as_str()) {
-                    Some(&i) => 18.0 - f64::from(self.words[i as usize].weight + 1).ln(),
+                let cost = match self.find(&text) {
+                    Some(word) => 18.0 - f64::from(word.weight + 1).ln(),
                     None if end - start == 1 => 25.0,
                     None => return None,
                 };
@@ -192,21 +267,20 @@ impl Lexicon {
     }
 
     fn alike(&self, text: &str) -> Vec<String> {
-        let Some(&index) = self.by_text.get(text) else {
+        let Some(word) = self.find(text) else {
             return Vec::new();
         };
-        let sound = &self.words[index as usize].sound;
+        let (sound, vowels) = (self.sound(word), finals(self.sound(word)));
         // One character has too many loose relatives to be worth showing.
         let loosest = if text.chars().count() > 1 { 2 } else { 1 };
-        let mut found: Vec<_> = self.by_finals[finals(sound).as_str()]
-            .iter()
-            .map(|&i| &self.words[i as usize])
-            .filter(|w| &*w.text != text)
+        let mut found: Vec<_> = self
+            .hashed(&self.by_finals, &vowels)
+            .filter(|w| self.text(w) != text && finals(self.sound(w)) == vowels)
             .map(|w| {
                 (
-                    distance(sound, &w.sound),
+                    distance(sound, self.sound(w)),
                     std::cmp::Reverse(w.weight),
-                    &*w.text,
+                    self.text(w),
                 )
             })
             .filter(|(distance, ..)| *distance <= loosest)
@@ -443,6 +517,12 @@ fn parts(syllable: &str) -> (&str, &str) {
     (initial, rest.strip_suffix('g').unwrap_or(rest))
 }
 
+fn hash(key: &str) -> u32 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish() as u32
+}
+
 fn finals(sound: &str) -> String {
     let each: Vec<_> = sound.split(' ').map(|s| parts(s).1).collect();
     each.join(" ")
@@ -478,6 +558,7 @@ mod tests {
                 ("common".into(), 800),
             ],
         );
+        lexicon.index();
         lexicon
     }
 
@@ -559,6 +640,42 @@ mod tests {
             .english_pieces("开放时间 123。", &terms)
             .is_empty());
         assert_eq!(english_sound("right"), english_sound("write"));
+    }
+
+    #[test]
+    fn length_counts_code_points() {
+        assert!(all_words(&"字".repeat(20)) && !all_words(&"字".repeat(21)));
+        let text = "开放 comit 时间";
+        assert_eq!(lexicon().revisions(text, &[], true)[0].choices, ["菜饭"]);
+        let long = lexicon().revisions(text, &[], false);
+        assert!(long[0].choices.is_empty());
+        assert!(lexicon().revisions("开放时间", &[], false).is_empty());
+    }
+
+    #[test]
+    fn a_users_file_hides_the_bundled_one() {
+        let root = std::env::temp_dir().join(format!("rime-flow-layers-{}", std::process::id()));
+        let (user, shared) = (root.join("user"), root.join("shared"));
+        for (dir, words, english) in [
+            (&user, "开放\tkāi fàng\t900\n", None),
+            (&shared, "菜饭\tcài fàn\t900\n", Some("commit\t9\n")),
+        ] {
+            std::fs::create_dir_all(dir.join("mixed-input")).unwrap();
+            std::fs::write(dir.join("a.dict.yaml"), format!("name: a\n...\n{words}")).unwrap();
+            if let Some(english) = english {
+                std::fs::write(dir.join("mixed-input/english.tsv"), english).unwrap();
+            }
+        }
+        std::fs::write(
+            shared.join("b.dict.yaml"),
+            "name: b\n...\n时间\tshí jiān\t9\n",
+        )
+        .unwrap();
+        let lexicon = Lexicon::load_layered(&[&user, &shared]);
+        std::fs::remove_dir_all(&root).unwrap();
+        let known: Vec<_> = lexicon.words.iter().map(|w| lexicon.text(w)).collect();
+        assert_eq!(known, ["开放", "时间"]);
+        assert_eq!(lexicon.pieces("comit", &[])[0].choices, ["commit"]);
     }
 
     #[test]

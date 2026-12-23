@@ -9,7 +9,7 @@ mod tail;
 mod terms;
 
 pub use asr::{Asr, Options, Utterance};
-pub use revise::{Lexicon, Piece};
+pub use revise::{all_words, Lexicon, Piece};
 pub use tail::{Tail, FRAME};
 
 /// One deterministic push-to-talk session. Audio is accepted while recording; after release,

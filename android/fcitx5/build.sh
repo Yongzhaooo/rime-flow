@@ -99,7 +99,7 @@ fi
 export BUILD_VERSION_NAME=${BUILD_VERSION_NAME:-dev-$(git -C "$ROOT" rev-parse --short HEAD)}
 rm -rf "$SRC/app/build/outputs/apk/release"
 # shellcheck disable=SC2086 # GRADLE_ARGS may hold several arguments
-(cd "$SRC" && ./gradlew --console=plain ${GRADLE_ARGS:-} :app:assembleRelease)
+(cd "$SRC" && ./gradlew --console=plain ${GRADLE_ARGS:-} :app:testReleaseUnitTest --tests '*.input.voice.*' :app:assembleRelease)
 apk=$(find "$SRC/app/build/outputs/apk/release" -name "*$BUILD_ABI*.apk" -print -quit)
 [[ -n $apk ]] || { echo 'no APK was produced' >&2; exit 1; }
 dest="$OUT/rime-flow-android-${BUILD_ABI%%-*}.apk"
