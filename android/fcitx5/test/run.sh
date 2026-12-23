@@ -93,6 +93,12 @@ device shell ime enable "$ime"
 device shell ime set "$ime"
 [[ $(device shell settings get secure default_input_method) == "$ime" ]]
 main=io.github.yongzhaooo.rimeflow/org.fcitx.fcitx5.android.ui.main.MainActivity
+# Android answers a force stop by selecting the system keyboard, but only some time later.
+# Wait for that, or it can undo the `ime set` that follows.
+stop_app() {
+    device shell am force-stop io.github.yongzhaooo.rimeflow
+    timeout 30 adb -s "$serial" shell "while settings get secure default_input_method | grep -Fx '$ime' >/dev/null; do sleep 0.2; done"
+}
 # Switch to the system keyboard before replacing ours. Changing the setting alone does not
 # detach the service until an editor takes focus, and on a hosted emulator one launch may
 # never get that far, so start the editor again and keep what the device showed.
@@ -254,7 +260,7 @@ device shell input keyevent KEYCODE_SLEEP
 timeout 15 adb -s "$serial" shell 'until dumpsys power | grep "mWakefulness=Asleep" >/dev/null; do sleep 0.2; done'
 device shell input keyevent KEYCODE_WAKEUP
 device shell wm dismiss-keyguard
-device shell am force-stop io.github.yongzhaooo.rimeflow
+stop_app
 device shell am start -W -n "$main"
 device shell input keyevent KEYCODE_HOME
 device shell ime set "$ime"
@@ -311,7 +317,7 @@ if [[ -n ${FLOW_UPGRADE_FROM:-} ]]; then
     check_history migrated
     # Lose the wrapped keys in a disposable copy, not the device keystore. The next
     # launch must refuse to overwrite surviving history and continue to accept typing.
-    device shell am force-stop io.github.yongzhaooo.rimeflow
+    stop_app
     device shell 'sqlite3 /data/user/0/io.github.yongzhaooo.rimeflow/databases/clbdb "UPDATE envelope SET keys=zeroblob(80)"'
     device shell am start -W -n "$main"
     device shell input keyevent KEYCODE_HOME
