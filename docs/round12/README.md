@@ -100,6 +100,8 @@ B 1.7B 自动语言的窗口探针对这 9 条与固定中文门控版归一化�
 - A（SHA-256 `e640f5d9a057879af5038480a92c442a24a3f228b08d91a2a5aab432cc4805da`）：校验卷内 119 项，重新核对带标点的 `fintuned_with_punctuation.pt`、配套 BPE 和 989 个张量。两套重导出的 INT8 预测在 169 条上都与原版逐字相同。加载应覆盖全模型；`--init-modules` 指定的是初始化范围，不是冻结范围。固定 sherpa-onnx 2.0.4、单线程对比，避免把线程数引起的 INT8 差异当成微调收益。
 - B（SHA-256 `d9645e1188f6dd5a020a3af5aa5a91e46edb4d3812ac39983010406b038d02f0`）：断网复算两片共 4656 行并验证坏音频、错摘要和准入规则。NTUML2021 和 ASCEND 两个原始 train 合计 19.53 小时，实际覆盖公共术语 19/169，命中语句只占 7.7 分钟。台大 dev 的 2997 条与 test 音频重叠；ASCEND 对话搭档跨分区。审计只说明数据规模和质量，不构成授权或已训练的证明。好未来[授权原文](https://ai.100tal.com/dataset-auth)已另行查到，不按许可未知或宽松使用处理。
 
+上游 [X-ASR PR #21](https://github.com/Gilgamesh-J/X-ASR/pull/21) 提供从本地 Lhotse cuts 启动微调的修复，2026-12-23 核实为 `OPEN`，提交 `d9e289c1`。不要假定上游主分支已经可用。与本地模型、数据和行云发行相互独立。
+
 ## T1 小规模本机微调
 
 2026-12-23，用户另行授权试训。仅作本机非商业研究，未接入产品、未使用个人录音、未发布数据或权重。来源：[CS-Dialogue](https://huggingface.co/datasets/BAAI/CS-Dialogue)（[论文](https://arxiv.org/abs/2502.18913)，快照 `43a8787bd5629fbeea2ea7341adc87125f0d5a1e`，CC BY-NC-SA 4.0 及附加访问条款），用户提供的 technology 子集。三分区共 2923 条 WAV 的摘要、解码和时长已核。train/dev/test 分别 2148/334/441 条，说话人、会话目录和 PCM 摘要无交叉。train 中 543 条 MIX 共 2.58 小时；按 R12 归一化的粗略整词匹配只有 13 条含公共术语，涉及 7 个词，并非开发口述测试。
