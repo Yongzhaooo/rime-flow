@@ -40,7 +40,7 @@ pub struct Lexicon {
     by_text: HashMap<Box<str>, u32>,
     /// Words whose vowels agree; the consonants are compared when asked.
     by_finals: HashMap<Box<str>, Vec<u32>>,
-    english: Vec<(String, u32)>,
+    english: HashMap<u8, Vec<(String, u32)>>,
 }
 
 impl Lexicon {
@@ -61,12 +61,18 @@ impl Lexicon {
             }
         }
         let english = std::fs::read_to_string(rime.join("mixed-input/english.tsv"));
-        lexicon.english = english
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .filter_map(|(word, count)| Some((word.to_owned(), count.parse().ok()?)))
-            .collect();
+        for line in english.unwrap_or_default().lines() {
+            let Some((word, count)) = line.split_once('\t') else {
+                continue;
+            };
+            if let (Some(first), Ok(count)) = (word.as_bytes().first(), count.parse()) {
+                lexicon
+                    .english
+                    .entry(first.to_ascii_lowercase())
+                    .or_default()
+                    .push((word.to_owned(), count));
+            }
+        }
         lexicon
     }
 
@@ -110,6 +116,18 @@ impl Lexicon {
     }
 
     pub fn pieces(&self, sentence: &str, terms: &[String]) -> Vec<Piece> {
+        self.segment(sentence, terms, false)
+    }
+
+    /// Long dictation still commits as a whole. Only prepare menus for its English spans.
+    pub fn english_pieces(&self, sentence: &str, terms: &[String]) -> Vec<Piece> {
+        if !sentence.bytes().any(|b| b.is_ascii_alphabetic()) {
+            return Vec::new();
+        }
+        self.segment(sentence, terms, true)
+    }
+
+    fn segment(&self, sentence: &str, terms: &[String], english_only: bool) -> Vec<Piece> {
         let mut out = Vec::new();
         let mut rest = sentence;
         while let Some(first) = rest.chars().next() {
@@ -117,15 +135,26 @@ impl Lexicon {
             let end = rest.find(|c| self::kind(c) != kind).unwrap_or(rest.len());
             let (run, after) = rest.split_at(end);
             rest = after;
-            match kind {
-                Kind::Han => self.split(run, LONGEST, &mut out),
-                Kind::Latin | Kind::Other => out.push(Piece {
-                    text: run.to_owned(),
-                    choices: Vec::new(),
-                }),
+            if kind == Kind::Han && !english_only {
+                self.split(run, LONGEST, &mut out);
+            } else {
+                // A sentence-final period belongs to the sentence, not to the replacement.
+                let word = if english_only && kind == Kind::Latin {
+                    run.trim_end_matches('.')
+                } else {
+                    run
+                };
+                for part in [word, &run[word.len()..]] {
+                    if !part.is_empty() {
+                        out.push(Piece {
+                            text: part.to_owned(),
+                            choices: Vec::new(),
+                        });
+                    }
+                }
             }
         }
-        self.name(&mut out, terms);
+        self.name(&mut out, terms, english_only);
         out
     }
 
@@ -197,12 +226,23 @@ impl Lexicon {
 
     /// Replacements for Latin words. Up to three in a row may really be one name, so those are
     /// joined into one piece: "Slade Spire" is offered "Slay the Spire".
-    fn name(&self, pieces: &mut Vec<Piece>, terms: &[String]) {
-        let latin = |p: &Piece| p.text.starts_with(|c| kind(c) == Kind::Latin);
-        let names: Vec<(&String, String)> = terms
+    fn name(&self, pieces: &mut Vec<Piece>, terms: &[String], english_only: bool) {
+        let latin = |p: &Piece| {
+            p.text.starts_with(|c| kind(c) == Kind::Latin)
+                && (!english_only || p.text.bytes().any(|b| b.is_ascii_alphabetic()))
+        };
+        let names: Vec<_> = terms
             .iter()
             .map(|t| (t, squeeze(t)))
             .filter(|(name, plain)| name_like_term(name, plain))
+            .map(|(name, plain)| {
+                let sound = if english_only {
+                    english_sound(&plain)
+                } else {
+                    String::new()
+                };
+                (name, plain, sound)
+            })
             .collect();
         let mut at = 0;
         while at < pieces.len() {
@@ -223,27 +263,45 @@ impl Lexicon {
                 }
                 let text: String = span.iter().map(|p| p.text.as_str()).collect();
                 let heard = squeeze(&text);
-                let mut close: Vec<_> = names
-                    .iter()
-                    .filter(|(name, _)| **name != text)
-                    .map(|(name, plain)| {
-                        (
-                            edits(&heard, plain) * 100 / heard.len().max(plain.len()).max(1),
-                            *name,
-                        )
-                    })
-                    .filter(|(percent, _)| *percent <= if words == 1 { 40 } else { 30 })
-                    .collect();
+                let limit = if words == 1 { 40 } else { 30 };
+                let mut close = Vec::new();
+                for (name, plain, _) in &names {
+                    let len = heard.len().max(plain.len());
+                    if **name != text && heard.len().abs_diff(plain.len()) * 100 / len <= limit {
+                        let score = edits(&heard, plain) * 100 / len;
+                        if score <= limit {
+                            close.push((score, *name));
+                        }
+                    }
+                }
                 if close.is_empty() && words > 1 {
                     continue;
                 }
                 close.sort_unstable();
-                let mut choices: Vec<String> = close.into_iter().map(|(_, n)| n.clone()).collect();
-                if words == 1 {
-                    choices.extend(self.spelled_like(&text));
+                let mut choices: Vec<String> = close
+                    .into_iter()
+                    .take(CHOICES)
+                    .map(|(_, n)| n.clone())
+                    .collect();
+                if words == 1 && choices.len() < CHOICES {
+                    // Sound alone must not join separate words or displace a close spelling.
+                    let key = if english_only {
+                        english_sound(&heard)
+                    } else {
+                        String::new()
+                    };
+                    let similar = names.iter().filter_map(|(name, _, sound)| {
+                        (!key.is_empty() && *sound == key && **name != text).then_some(*name)
+                    });
+                    for word in similar.chain(self.spelled_like(&text)) {
+                        if !choices.contains(word) {
+                            choices.push(word.clone());
+                            if choices.len() == CHOICES {
+                                break;
+                            }
+                        }
+                    }
                 }
-                choices.dedup();
-                choices.truncate(CHOICES);
                 pieces.splice(at..end, [Piece { text, choices }]);
                 break;
             }
@@ -251,19 +309,18 @@ impl Lexicon {
         }
     }
 
-    fn spelled_like(&self, word: &str) -> Vec<String> {
+    fn spelled_like(&self, word: &str) -> Vec<&String> {
         let heard = word.to_ascii_lowercase();
         let allowed = if heard.len() > 5 { 2 } else { 1 };
         if heard.len() < 3 {
             return Vec::new();
         }
-        let mut found: Vec<_> = self
-            .english
+        let Some(words) = self.english.get(&heard.as_bytes()[0]) else {
+            return Vec::new();
+        };
+        let mut found: Vec<_> = words
             .iter()
             .filter(|(w, _)| w.len().abs_diff(heard.len()) <= allowed)
-            .filter(|(w, _)| {
-                w.as_bytes().first().map(u8::to_ascii_lowercase) == heard.bytes().next()
-            })
             .filter_map(|(w, count)| {
                 let edits = edits(&heard, &w.to_ascii_lowercase());
                 (1..=allowed)
@@ -272,11 +329,7 @@ impl Lexicon {
             })
             .collect();
         found.sort_unstable();
-        found
-            .into_iter()
-            .take(CHOICES)
-            .map(|(.., w)| w.clone())
-            .collect()
+        found.into_iter().take(CHOICES).map(|(.., w)| w).collect()
     }
 }
 
@@ -308,6 +361,46 @@ fn name_like_term(name: &str, plain: &str) -> bool {
             .chars()
             .any(|c| matches!(c, '+' | '.' | '/' | '_' | '#'))
             && !plain.is_empty())
+}
+
+/// Conservative English spelling-to-sound folds for optional term suggestions only.
+/// Keep vowels and require a complete key match. Skip short names and numbers.
+fn english_sound(plain: &str) -> String {
+    if plain.len() < 4 || !plain.bytes().all(|c| c.is_ascii_lowercase()) {
+        return String::new();
+    }
+    let mut key = String::with_capacity(plain.len());
+    let mut rest = if plain.starts_with("kn") || plain.starts_with("wr") {
+        &plain[1..]
+    } else {
+        plain
+    };
+    while !rest.is_empty() {
+        let (letter, n) = if rest.starts_with("igh") {
+            ('i', 3)
+        } else if rest.starts_with("ph") {
+            ('f', 2)
+        } else if rest.starts_with("ck") {
+            ('k', 2)
+        } else if rest.starts_with("sh") || rest.starts_with("ch") {
+            ('x', 2)
+        } else if rest == "e" && key.len() >= 3 {
+            break;
+        } else {
+            let c = match rest.as_bytes()[0] {
+                b'c' if rest[1..].starts_with(['e', 'i', 'y']) => 's',
+                b'c' | b'q' => 'k',
+                b'z' => 's',
+                c => c as char,
+            };
+            (c, 1)
+        };
+        if !key.ends_with(letter) {
+            key.push(letter);
+        }
+        rest = &rest[n..];
+    }
+    key
 }
 
 fn edits(a: &str, b: &str) -> usize {
@@ -377,11 +470,14 @@ mod tests {
              根据\tgj\n放\tfàng\t5000\n早上好啊你\tzǎo shàng hǎo a nǐ\t9\n开放时间\tkāi fàng shí jiān\t99999\n",
             0,
         );
-        lexicon.english = vec![
-            ("comet".into(), 5),
-            ("commit".into(), 90),
-            ("common".into(), 800),
-        ];
+        lexicon.english.insert(
+            b'c',
+            vec![
+                ("comet".into(), 5),
+                ("commit".into(), 90),
+                ("common".into(), 800),
+            ],
+        );
         lexicon
     }
 
@@ -440,6 +536,29 @@ mod tests {
             let pieces = lexicon().pieces(heard, &terms);
             assert_eq!(pieces[0].choices, [wanted]);
         }
+    }
+
+    #[test]
+    fn long_english_choices_preserve_context_and_include_sound_matches() {
+        let terms = [
+            "Knight".into(),
+            "Slay the Spire".into(),
+            "C++".into(),
+            "commit".into(),
+        ];
+        let text = "开放时间 123，Slade Spire 用 nite 和 comit.";
+        let words = lexicon().english_pieces(text, &terms);
+        assert_eq!(texts(&words).concat(), text);
+        let choices = |word| &words.iter().find(|p| p.text == word).unwrap().choices;
+        assert!(choices("开放时间").is_empty());
+        assert!(choices("123").is_empty());
+        assert_eq!(*choices("Slade Spire"), ["Slay the Spire"]);
+        assert_eq!(*choices("nite"), ["Knight"]);
+        assert_eq!(*choices("comit"), ["commit", "comet"]);
+        assert!(lexicon()
+            .english_pieces("开放时间 123。", &terms)
+            .is_empty());
+        assert_eq!(english_sound("right"), english_sound("write"));
     }
 
     #[test]

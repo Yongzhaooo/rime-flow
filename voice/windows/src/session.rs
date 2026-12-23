@@ -4,8 +4,8 @@
 //! A session belongs to the input box it started in. Hold the key and speak, let go, and the
 //! sentence becomes a candidate. Only confirming it puts text into the application.
 
-/// Unicode code points in the original final above which word editing is off.
-const MAX_EDITABLE: usize = 20;
+/// Above this original length, only English spans can be edited.
+const ALL_WORDS_LIMIT: usize = 20;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {
@@ -60,7 +60,10 @@ impl Piece {
         self.chosen.map_or("", |i| &self.options[i])
     }
     /// Spaces and punctuation are passed over.
-    fn word(&self) -> bool {
+    fn word(&self, all_words: bool) -> bool {
+        if !all_words {
+            return self.options[0].bytes().any(|b| b.is_ascii_alphabetic());
+        }
         self.options.len() > 1
             || self.options[0]
                 .chars()
@@ -81,7 +84,8 @@ pub struct View {
 pub struct Session {
     state: Option<State>,
     pieces: Vec<Piece>,
-    word_edit: Option<bool>,
+    all_words: Option<bool>,
+    pending_arrow: Option<Key>,
     /// `None` while the whole sentence is selected.
     focus: Option<usize>,
     /// Tells this session's answers from those of an earlier one.
@@ -92,10 +96,6 @@ pub struct Session {
 impl Session {
     pub fn state(&self) -> State {
         self.state.unwrap_or(State::Idle)
-    }
-
-    fn editable(&self) -> bool {
-        self.state() == State::Confirming && self.word_edit == Some(true)
     }
 
     /// Returns whether to keep a press, and what to do. The hook pairs releases with
@@ -131,11 +131,19 @@ impl Session {
             }
             return (true, actions);
         }
-        if self.editable() && self.revise(key) {
+        let confirming = self.state() == State::Confirming;
+        if confirming && matches!(key, Key::Left | Key::Right) {
+            if self.pieces.is_empty() {
+                self.pending_arrow = Some(key);
+            } else if self.navigate(key) {
+                actions.push(Action::Draw);
+            }
+            return (true, actions);
+        }
+        if confirming && self.revise(key) {
             actions.push(Action::Draw);
             return (true, actions);
         }
-        let confirming = self.state() == State::Confirming;
         if confirming && matches!(key, Key::Space | Key::Enter | Key::Digit(1)) {
             let text = self.sentence(false);
             actions.push(Action::Send("accept", self.id, text.clone()));
@@ -143,32 +151,32 @@ impl Session {
             actions.extend([Action::Commit(text), Action::Draw]);
             return (true, actions);
         }
-        if confirming && !self.editable() && harmless(key) {
-            return (true, actions); // keep the long candidate on screen, without word editing
+        if confirming && self.all_words == Some(false) && harmless(key) {
+            return (true, actions); // keep the long candidate on screen
         }
         self.cancel(&mut actions); // the user went on typing; the key still does its normal work
         (false, actions)
     }
 
-    /// Left and right walk through the words, up and down or a number replace the current one,
-    /// backspace drops it. Returns whether the key was meant for this.
-    fn revise(&mut self, key: Key) -> bool {
-        if matches!(key, Key::Left | Key::Right) {
-            let size = self.pieces.len() as isize;
-            let step = if key == Key::Left { -1 } else { 1 };
-            let mut next = match self.focus {
-                None if key == Key::Left => size - 1,
-                None => 0,
-                Some(at) => at as isize + step,
-            };
-            while next >= 0 && next < size && !self.pieces[next as usize].word() {
-                next += step;
-            }
-            if next >= 0 && next < size {
+    fn navigate(&mut self, key: Key) -> bool {
+        let size = self.pieces.len() as isize;
+        let step = if key == Key::Left { -1 } else { 1 };
+        let mut next = match self.focus {
+            None if key == Key::Left => size - 1,
+            None => 0,
+            Some(at) => at as isize + step,
+        };
+        while next >= 0 && next < size {
+            if self.pieces[next as usize].word(self.all_words == Some(true)) {
                 self.focus = Some(next as usize);
+                return true;
             }
-            return true; // moving the application's cursor now would only confuse
+            next += step;
         }
+        false
+    }
+
+    fn revise(&mut self, key: Key) -> bool {
         let Some(at) = self.focus else { return false };
         let piece = &mut self.pieces[at];
         let last = piece.options.len() - 1;
@@ -204,7 +212,8 @@ impl Session {
     pub fn clear(&mut self) {
         self.state = None;
         self.pieces.clear();
-        self.word_edit = None;
+        self.all_words = None;
+        self.pending_arrow = None;
         self.focus = None;
         self.status.clear();
     }
@@ -242,8 +251,15 @@ impl Session {
         }
         let ours = id == self.id.to_string();
         if kind == "choices" {
-            if self.editable() && ours && self.focus.is_none() {
+            if self.state() == State::Confirming && ours && self.pieces.is_empty() {
                 self.pieces = split(text);
+                if self
+                    .pending_arrow
+                    .take()
+                    .is_some_and(|key| self.navigate(key))
+                {
+                    return vec![Action::Draw];
+                }
             }
             return Vec::new();
         }
@@ -257,7 +273,7 @@ impl Session {
             "partial" => self.status = text.into(),
             "error" => return self.fail(format!("语音输入失败：{text}")),
             "editable" if ours && matches!(text, "0" | "1") => {
-                self.word_edit = Some(text == "1");
+                self.all_words = Some(text == "1");
                 return Vec::new();
             }
             "final" if text.is_empty() => {
@@ -267,12 +283,9 @@ impl Session {
             }
             "final" => {
                 self.state = Some(State::Confirming);
-                self.word_edit
-                    .get_or_insert_with(|| text.chars().nth(MAX_EDITABLE).is_none());
-                self.pieces = vec![Piece {
-                    options: vec![text.into()],
-                    chosen: Some(0),
-                }];
+                self.all_words
+                    .get_or_insert_with(|| text.chars().nth(ALL_WORDS_LIMIT).is_none());
+                self.status = text.into(); // not a deletable word while waiting for choices
                 self.focus = None;
             }
             _ => return Vec::new(),
@@ -281,6 +294,9 @@ impl Session {
     }
 
     fn sentence(&self, mark: bool) -> String {
+        if self.focus.is_none() {
+            return self.status.clone();
+        }
         let mut all = String::new();
         for (i, piece) in self.pieces.iter().enumerate() {
             let here = mark && self.focus == Some(i);
@@ -329,9 +345,7 @@ impl Session {
 fn harmless(key: Key) -> bool {
     matches!(
         key,
-        Key::Left
-            | Key::Right
-            | Key::Up
+        Key::Up
             | Key::Down
             | Key::Home
             | Key::End
@@ -524,11 +538,64 @@ mod tests {
             s.key(Key::Trigger, false);
             s.message(&format!("editable\t{id}\t{editable}"));
             s.message(&format!("final\t{id}\t{text}"));
+            s.message(&format!("choices\t{id}\t{text}"));
             let (taken, actions) = s.key(Key::Right, true);
             assert!(taken);
             assert_eq!(actions.contains(&Action::Draw), editable == "1");
             s.clear();
         }
+    }
+
+    #[test]
+    fn long_sentences_jump_to_english_and_keep_the_rest_intact() {
+        let text = "先检查 2026 年的 comit，再看看这个 .NET 项目。";
+        let choices =
+            "先检查\t 2026 年的 \tcomit\u{1f}commit\t，再看看这个 \t.NET\u{1f}NET\t 项目。";
+        let mut s = confirming(text, choices);
+        s.key(Key::Right, true);
+        assert_eq!(s.view().unwrap().candidates, ["comit", "commit"]);
+        s.key(Key::Digit(2), true);
+        s.key(Key::Right, true);
+        assert_eq!(
+            s.view().unwrap().aux,
+            "先检查 2026 年的 commit，再看看这个 〔.NET〕 项目。"
+        );
+        s.key(Key::Backspace, true);
+        assert_eq!(s.view().unwrap().cursor, None);
+        s.key(Key::Backspace, true);
+        s.key(Key::Escape, true);
+        assert_eq!(s.view().unwrap().candidates, [text]);
+        s.key(Key::Left, true);
+        s.key(Key::Down, true);
+        assert!(s
+            .key(Key::Enter, true)
+            .1
+            .contains(&Action::Commit(text.replace(".NET", "NET"))));
+    }
+
+    #[test]
+    fn early_navigation_waits_for_matching_pieces_and_never_deletes_the_sentence() {
+        let mut s = Session::default();
+        s.key(Key::Trigger, true);
+        s.key(Key::Trigger, false);
+        s.message("editable\t1\t0");
+        s.message("final\t1\t试试 nite");
+        s.key(Key::Left, true);
+        s.key(Key::Backspace, true);
+        s.message("choices\t2\twrong");
+        assert_eq!(s.view().unwrap().candidates, ["试试 nite"]);
+        assert_eq!(
+            s.message("choices\t1\t试试 \tnite\u{1f}Knight"),
+            [Action::Draw]
+        );
+        assert_eq!(s.view().unwrap().aux, "试试 〔nite〕");
+        s.key(Key::Digit(2), true);
+        s.key(Key::Escape, true);
+        s.message("choices\t1\tlate");
+        assert!(s
+            .key(Key::Space, true)
+            .1
+            .contains(&Action::Commit("试试 nite".into())));
     }
 
     #[test]

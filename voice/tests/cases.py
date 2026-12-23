@@ -78,6 +78,11 @@ def confirm():
     box.talk('en')
     pump(lambda: box.candidates and box.candidates[0] != first, 8)
     second = box.answer()
+    check('real long English result offers a word before confirmation', len(second) > 20 and box.tap('right')
+          and pump(lambda: '〔' in box.status and '〕' in box.status and box.candidates
+                   and box.candidates[0] in second and box.candidates[0] != second))
+    check('leaving word selection restores the same final', box.tap('esc') and pump(
+        lambda: not box.status and box.candidates == [second]))
     box.tap('space')
     pump(seconds=.3)
     check('speaking again replaces the candidate', box.commits[count:] == [second] and second != first)
@@ -263,10 +268,7 @@ for line in sys.stdin:
     voice_config()
     box = Box()
 
-    def ready(length, override=''):
-        tail = '中' * (length - 5) + '𠀀'
-        text = '开放时间' + tail
-        choices = '开放\x1f开饭\t时间\x1f事件\t' + tail
+    def show(text, choices, override=''):
         pathlib.Path('/t/result').write_text(override + f'final\t{{0}}\t{text}\nchoices\t{{0}}\t{choices}')
         box.press()
         assert pump(lambda: box.status == '正在听…'), box.status or 'recording did not start'
@@ -274,6 +276,10 @@ for line in sys.stdin:
         assert box.answer() == text and box.candidates == [text] and not box.status
         box.seen.clear()
         return text
+
+    def ready(length, override=''):
+        tail = '中' * (length - 5) + '𠀀'
+        return show('开放时间' + tail, '开放\x1f开饭\t时间\x1f事件\t' + tail, override)
 
     shortened = ready(20, 'editable\t{0}\t0\n')
     count = len(box.commits)
@@ -333,6 +339,25 @@ for line in sys.stdin:
     box.leave()
     box.focus()
     check('focus loss closes the menu and cancels revision', not box.tap('space') and box.clean and len(box.commits) == count)
+
+    text = '先检查 2026 年的 comit，再看看这个 .NET 项目。'
+    choices = '先检查\t \t2026\t \t年的\t \tcomit\x1fcommit\t，\t再看看这个\t \t.NET\x1fNET\t \t项目\t。'
+    show(text, choices)
+    check('long: right skips Chinese and numbers', box.tap('right') and pump(
+        lambda: box.status == text.replace('comit', '〔comit〕') and box.candidates == ['comit', 'commit']))
+    box.tap('two')
+    changed = text.replace('comit', 'commit')
+    check('long: right preserves earlier correction', box.tap('right') and pump(
+        lambda: box.status == changed.replace('.NET', '〔.NET〕') and box.candidates == ['.NET', 'NET']))
+    check('long: drop only the focused English span', box.tap('backspace') and pump(
+        lambda: box.status == changed.replace('.NET', '〔〕')))
+    check('long: escape restores the entire original', box.tap('esc') and pump(
+        lambda: box.candidates == [text] and not box.status and len(box.commits) == count))
+    check('long: left starts at the last English span', box.tap('left') and pump(
+        lambda: box.status == text.replace('.NET', '〔.NET〕')))
+    box.tap('down')
+    check('long: confirm commits only the chosen correction', box.tap('enter') and pump(
+        lambda: box.clean and box.commits[count:] == [text.replace('.NET', 'NET')]))
 
 
 def revise():

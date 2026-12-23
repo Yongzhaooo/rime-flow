@@ -93,7 +93,7 @@ public:
 private:
     enum class State { Idle, Recording, Recognizing, Confirming, Failed };
     static constexpr int Whole = -1, Dropped = -1;
-    static constexpr size_t MaxEditableLength = 20; // Unicode code points in the original final
+    static constexpr size_t AllWordsLimit = 20; // Unicode code points in the original final
 
     struct Piece {
         std::vector<std::string> options; // what was recognized, then replacements
@@ -101,13 +101,16 @@ private:
 
         std::string text() const { return chosen == Dropped ? "" : options[chosen]; }
         // Spaces and punctuation are passed over.
-        bool word() const {
+        bool word(bool allWords) const {
+            if (!allWords) {
+                return std::any_of(options[0].begin(), options[0].end(), [](unsigned char ch) {
+                    return ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z');
+                });
+            }
             const auto c = static_cast<unsigned char>(options[0][0]);
             return options.size() > 1 || std::isalnum(c) || (c >= 0xe4 && c <= 0xe9);
         }
     };
-
-    bool editable() const { return state_ == State::Confirming && wordEdit_.value_or(false); }
 
     void key(KeyEvent &event) {
         auto *box = event.inputContext();
@@ -165,7 +168,7 @@ private:
             }
             return take();
         }
-        if (editable() && revise(event.key())) {
+        if (state_ == State::Confirming && revise(event.key())) {
             return take();
         }
         if (state_ == State::Confirming &&
@@ -177,8 +180,8 @@ private:
             box->commitString(text);
             return take();
         }
-        if (state_ == State::Confirming && !editable() && harmless(event.key())) {
-            return take(); // keep the long candidate on screen, without word editing
+        if (state_ == State::Confirming && !*allWords_ && harmless(event.key())) {
+            return take(); // keep the long candidate on screen
         }
         cancel(); // the user went on typing; the key itself still does its normal work
     }
@@ -186,8 +189,7 @@ private:
     // Navigation and editing keys that must not dismiss a long candidate.
     static bool harmless(const Key &key) {
         const int digit = key.digit();
-        return key.check(FcitxKey_Left) || key.check(FcitxKey_Right) ||
-               key.check(FcitxKey_Up) || key.check(FcitxKey_Down) ||
+        return key.check(FcitxKey_Up) || key.check(FcitxKey_Down) ||
                key.check(FcitxKey_Home) || key.check(FcitxKey_End) ||
                key.check(FcitxKey_Page_Up) || key.check(FcitxKey_Page_Down) ||
                key.check(FcitxKey_BackSpace) || key.check(FcitxKey_Delete) ||
@@ -199,15 +201,7 @@ private:
     bool revise(const Key &key) {
         const bool left = key.check(FcitxKey_Left), right = key.check(FcitxKey_Right);
         if (left || right) {
-            const int step = left ? -1 : 1, size = static_cast<int>(pieces_.size());
-            int next = focus_ == Whole ? (left ? size - 1 : 0) : focus_ + step;
-            while (next >= 0 && next < size && !pieces_[next].word()) {
-                next += step;
-            }
-            if (next >= 0 && next < size) {
-                focus_ = next;
-                draw();
-            }
+            move(left ? -1 : 1);
             return true; // moving the application's cursor now would only confuse
         }
         if (focus_ == Whole) {
@@ -231,6 +225,23 @@ private:
         }
         draw(false); // same options, only the selection changed
         return true;
+    }
+
+    void move(int step) {
+        // final is immediately confirmable, but it is never a single deletable word.
+        if (pieces_.empty()) {
+            pendingStep_ = step;
+            return;
+        }
+        const int size = static_cast<int>(pieces_.size());
+        int next = focus_ == Whole ? (step < 0 ? size - 1 : 0) : focus_ + step;
+        while (next >= 0 && next < size && !pieces_[next].word(*allWords_)) {
+            next += step;
+        }
+        if (next >= 0 && next < size) {
+            focus_ = next;
+            draw();
+        }
     }
 
     static bool canListen(InputContext *box) {
@@ -273,7 +284,9 @@ private:
     void clear() {
         state_ = State::Idle;
         pieces_.clear();
-        wordEdit_.reset();
+        final_.clear();
+        pendingStep_ = 0;
+        allWords_.reset();
         focus_ = Whole;
         if (auto *box = box_.get()) {
             box->inputPanel().reset();
@@ -315,8 +328,12 @@ private:
             return;
         }
         if (kind == "choices") {
-            if (editable() && id == std::to_string(id_) && focus_ == Whole) {
+            if (state_ == State::Confirming && id == std::to_string(id_) && pieces_.empty()) {
                 pieces_ = split(line.substr(second + 1));
+                if (pendingStep_) {
+                    move(pendingStep_);
+                    pendingStep_ = 0;
+                }
             }
             return;
         }
@@ -332,7 +349,7 @@ private:
         } else if (kind == "error") {
             fail("语音输入失败：" + text);
         } else if (kind == "editable" && id != "0" && (text == "0" || text == "1")) {
-            wordEdit_ = text == "1";
+            allWords_ = text == "1";
         } else if (kind == "final") {
             if (text.empty()) {
                 return cancel();
@@ -343,10 +360,10 @@ private:
 
     void confirm(const std::string &text) {
         state_ = State::Confirming;
-        if (!wordEdit_.has_value()) {
-            wordEdit_ = utf8::length(text) <= MaxEditableLength;
+        if (!allWords_.has_value()) {
+            allWords_ = utf8::length(text) <= AllWordsLimit;
         }
-        pieces_ = {Piece{{text}}}; // the words follow in a "choices" message
+        final_ = text;
         focus_ = Whole;
         draw();
     }
@@ -366,6 +383,9 @@ private:
     }
 
     std::string sentence(bool mark = false) const {
+        if (focus_ == Whole) {
+            return final_;
+        }
         std::string all;
         for (int i = 0; i < static_cast<int>(pieces_.size()); ++i) {
             const bool here = mark && i == focus_;
@@ -510,7 +530,9 @@ private:
     std::vector<int> held_;
     int recordingKey_ = 0;
     std::vector<Piece> pieces_;
-    std::optional<bool> wordEdit_;
+    std::string final_;
+    std::optional<bool> allWords_;
+    int pendingStep_ = 0;
     int focus_ = Whole;
     uint64_t id_ = 0; // tells this session's answers from those of an earlier one
     pid_t core_ = -1;

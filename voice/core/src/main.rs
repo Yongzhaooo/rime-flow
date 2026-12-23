@@ -3,7 +3,8 @@
 //! in:  `start ID`, `stop ID` (key released), `cancel ID`,
 //!      `accept ID TEXT`, `reject ID` (what became of a `final`; only matters with `--keep`)
 //! out: `ready`, `recording ID`, `partial ID TEXT`, `editable ID 0|1` (before `final` if
-//!      normalization crossed the original 20-code-point boundary), `final ID TEXT`,
+//!      normalization crossed the original 20-code-point boundary; 0 English only, 1 all words),
+//!      `final ID TEXT`,
 //!      `choices ID PIECE...` (the same text in pieces; replacements follow each after U+001F),
 //!      `error ID REASON` (ID 0 is the process itself), `save_error ID REASON` (decision stands)
 //!
@@ -110,9 +111,9 @@ fn recognize(asr: &Asr, session: &Session, keeper: Option<&Keeper>, lexicon: &Le
         if let Some(keeper) = keeper.filter(|_| !recognized.is_empty()) {
             keeper.offer(session.id, heard, &recognized, &text);
         }
-        let editable = recognized.chars().nth(20).is_none();
-        if editable != text.chars().nth(20).is_none() {
-            say("editable", session.id, if editable { "1" } else { "0" });
+        let all_words = recognized.chars().nth(20).is_none();
+        if all_words != text.chars().nth(20).is_none() {
+            say("editable", session.id, if all_words { "1" } else { "0" });
         }
         say("final", session.id, &text);
         let wait = session.flags.released_at.get().map(Instant::elapsed);
@@ -127,11 +128,21 @@ fn recognize(asr: &Asr, session: &Session, keeper: Option<&Keeper>, lexicon: &Le
             ],
         );
         // Not worth holding the sentence back for.
-        if editable {
-            let pieces = lexicon.pieces(&text, &terms);
-            let pieces: Vec<_> = pieces.iter().map(Piece::to_field).collect();
-            say("choices", session.id, &pieces.join("\t"));
+        if !cancelled() {
+            let pieces = revisions(lexicon, &text, &terms, all_words);
+            if !pieces.is_empty() && !cancelled() {
+                let pieces: Vec<_> = pieces.iter().map(Piece::to_field).collect();
+                say("choices", session.id, &pieces.join("\t"));
+            }
         }
+    }
+}
+
+fn revisions(lexicon: &Lexicon, text: &str, terms: &[String], all_words: bool) -> Vec<Piece> {
+    if all_words {
+        lexicon.pieces(text, terms)
+    } else {
+        lexicon.english_pieces(text, terms)
     }
 }
 
@@ -283,7 +294,12 @@ fn replay(
         let terms = asr.terms();
         let text = names::write(&clean::candidate(&recognized), &terms);
         let spent = clock.elapsed().as_millis();
-        let pieces = lexicon.pieces(&text, &terms);
+        let pieces = revisions(
+            &lexicon,
+            &text,
+            &terms,
+            recognized.chars().nth(20).is_none(),
+        );
         let pieces: Vec<_> = pieces
             .iter()
             .map(|p| p.to_field().replace('\u{1f}', "/"))
