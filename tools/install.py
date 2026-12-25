@@ -117,9 +117,14 @@ def read(path):
 
 
 def write(path, text):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(text.encode('utf-8'))
+    """Replace `path` in one step, so an interrupted write never leaves part of it behind."""
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
+        with tmp:
+            tmp.write(text.encode('utf-8'))
+        # A temporary file is private; a file that was already there keeps its own permissions.
+        if os.name == 'posix' and path.exists():
+            shutil.copymode(path, tmp.name)
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
@@ -255,7 +260,7 @@ def install(user, terms=None):
     if original and not upgrade:
         backup = user / (CUSTOM + '.before-mixed-input')
         if not backup.exists():
-            shutil.copyfile(user / CUSTOM, backup)
+            write(backup, original)
     # The list is written before any file, and while files are replaced it holds the old and
     # the new contents, so an upgrade that stops half way can still be uninstalled.
     final = {name: {digest(source)} for name, source in files.items()}
@@ -276,7 +281,7 @@ def install(user, terms=None):
             except PermissionError:
                 raise SystemExit(f'Cannot replace {name}. Check permissions and stop the input method first.') from None
     if pack:
-        (user / f'{NAME}.dict.yaml').write_text(pack, encoding='utf-8', newline='\n')
+        write(user / dictionary, pack)
     write(user / CUSTOM, text.replace('\n', '\r\n') if crlf else text)
     write_manifest(user, {**owned, **final})
     print('Upgraded.' if upgrade else 'Installed.', 'Redeploy Rime to load it.')
