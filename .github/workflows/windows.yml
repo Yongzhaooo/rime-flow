@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths: ['.github/workflows/windows.yml', 'windows/**', 'data/**', 'lua/**', 'src/**', 'tools/bootstrap.py', 'tools/build_*.py', 'tools/install.py', 'tools/prepare.py', 'eval/*.py', 'Cargo.*', 'build.rs']
   pull_request:
-    paths: ['.github/workflows/windows.yml', 'windows/**', 'lua/**', 'src/**', 'tools/install.py', 'Cargo.*']
+    paths: ['.github/workflows/windows.yml', 'windows/**', 'data/**', 'lua/**', 'src/**', 'tools/bootstrap.py', 'tools/build_*.py', 'tools/install.py', 'tools/prepare.py', 'eval/*.py', 'Cargo.*', 'build.rs']
   workflow_call:
   workflow_dispatch:
 
