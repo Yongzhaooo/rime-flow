@@ -9,7 +9,7 @@ Uninstall removes a file only when it is listed there and still has a listed con
 other file of the same name, or one edited since, is kept and named in a warning.
 """
 import argparse
-import filecmp
+import contextlib
 import hashlib
 import os
 import re
@@ -209,6 +209,48 @@ def check(user):
     return 1
 
 
+@contextlib.contextmanager
+def _transaction(user):
+    """Publish by atomic replacement. Keep originals until the final manifest is in place."""
+    stage = Path(tempfile.mkdtemp(prefix='.mixed-install-', dir=user))
+    undo = contextlib.ExitStack()
+    published = set()
+
+    def publish(name):
+        path = user / name
+        if not path.parent.exists():
+            path.parent.mkdir()
+            undo.callback(path.parent.rmdir)
+        if path.is_symlink():
+            raise SystemExit(f'Refusing to replace symbolic link: {name}')
+        # The manifest is published twice; restore the pre-install version, not the interim one.
+        original = stage / 'originals' / name
+        if name not in published and path.exists():
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, original)
+        os.replace(stage / name, path)
+        if name not in published:
+            if original.exists():
+                undo.callback(os.replace, original, path)
+            else:
+                undo.callback(path.unlink, missing_ok=True)
+            published.add(name)
+
+    try:
+        yield stage, publish
+    except BaseException as error:
+        try:
+            undo.close()
+        except OSError as failure:
+            raise SystemExit(f'Rollback incomplete; recovery files kept at {stage}: {failure}') from error
+        shutil.rmtree(stage)
+        if isinstance(error, PermissionError):
+            raise SystemExit(f'{error}. Check permissions and stop the input method first.') from error
+        raise
+    else:
+        shutil.rmtree(stage)
+
+
 def install(user, terms=None):
     if not (user / 'wanxiang.schema.yaml').is_file():
         raise SystemExit(f'{user} is not a Wanxiang user directory')
@@ -242,43 +284,44 @@ def install(user, terms=None):
         raise SystemExit('these files already exist and were left alone: ' + ', '.join(existing))
     owned = read_manifest(user)
     dictionary = f'{NAME}.dict.yaml'
-    # Never turn a user's edit into an installer-owned file during an upgrade.
-    # Legacy installs have no manifest. Keep personal files until explicitly migrated.
-    for name in [*files, *([dictionary] if pack else [])]:
-        path = user / name
-        if path.is_file() and (owned or name in ('mixed-input/terms.tsv', dictionary, 'lua/mixed_hooks.lua',
-                                                'lua/mixed_revise_menu.lua')):
-            if digest(path) not in owned.get(name, ()):
-                raise SystemExit(f'Unmanaged or edited {name}, no files changed')
-    if pack and (user / TABLE).exists() and dictionary not in owned:
-        raise SystemExit(f'Unmanaged {TABLE}, no files changed')
-    if original and not upgrade:
-        backup = user / (CUSTOM + '.before-mixed-input')
-        if not backup.exists():
-            shutil.copyfile(user / CUSTOM, backup)
-    # The list is written before any file, and while files are replaced it holds the old and
-    # the new contents, so an upgrade that stops half way can still be uninstalled.
     final = {name: {digest(source)} for name, source in files.items()}
     if pack:
-        final[f'{NAME}.dict.yaml'] = {hashlib.sha256(pack.encode('utf-8')).hexdigest()}
+        final[dictionary] = {hashlib.sha256(pack.encode('utf-8')).hexdigest()}
+    # A legacy marker alone cannot prove ownership. Never adopt a user's changes on upgrade.
+    changed = []
     for name, hashes in final.items():
-        owned.setdefault(name, set()).update(hashes)
-    write_manifest(user, owned)
-    for name, source in files.items():
-        (user / name).parent.mkdir(parents=True, exist_ok=True)
-        if not (user / name).exists() or not filecmp.cmp(source, user / name, shallow=False):
-            try:
-                # Never truncate a shared object still mapped by a running input method.
-                with tempfile.TemporaryDirectory(dir=(user / name).parent) as tmp:
-                    staged = Path(tmp) / source.name
-                    shutil.copyfile(source, staged)
-                    os.replace(staged, user / name)
-            except PermissionError:
-                raise SystemExit(f'Cannot replace {name}. Check permissions and stop the input method first.') from None
-    if pack:
-        (user / f'{NAME}.dict.yaml').write_text(pack, encoding='utf-8', newline='\n')
-    write(user / CUSTOM, text.replace('\n', '\r\n') if crlf else text)
-    write_manifest(user, {**owned, **final})
+        path = user / name
+        if path.is_file():
+            current = digest(path)
+            if current not in owned.get(name, ()):
+                raise SystemExit(f'Unmanaged or edited {name}, no files changed')
+            if current in hashes:
+                continue
+        changed.append(name)
+    if pack and (user / TABLE).exists() and dictionary not in owned:
+        raise SystemExit(f'Unmanaged {TABLE}, no files changed')
+
+    with _transaction(user) as (stage, publish):
+        backup = CUSTOM + '.before-mixed-input'
+        if original and not upgrade and not (user / backup).exists():
+            write(stage / backup, original)
+            publish(backup)
+        # Keep both versions uninstallable if the process is killed between replacements.
+        for name, hashes in final.items():
+            owned.setdefault(name, set()).update(hashes)
+        write_manifest(stage, owned)
+        publish(MANIFEST)
+        for name in changed:
+            if name == dictionary:
+                write(stage / name, pack)
+            else:
+                (stage / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(files[name], stage / name)
+            publish(name)
+        write(stage / CUSTOM, text.replace('\n', '\r\n') if crlf else text)
+        publish(CUSTOM)
+        write_manifest(stage, {**owned, **final})
+        publish(MANIFEST)
     print('Upgraded.' if upgrade else 'Installed.', 'Redeploy Rime to load it.')
 
 

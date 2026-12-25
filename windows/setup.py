@@ -23,7 +23,6 @@ sys.path[:0] = [str(APP / 'tools'), str(APP / 'site')]
 import install as plugin  # noqa: E402
 
 WEASEL_URL = 'https://github.com/rime/weasel/releases/latest'
-PERSONAL = ('terms.tsv', 'mixed_terms.dict.yaml')
 
 
 def registry(root, path, name):
@@ -105,22 +104,6 @@ def back_up(user):
         print(f'原来的插件和配置已备份到 {folder}')
 
 
-def add_plugin(user, terms):
-    # Files copied in by hand are not on the installer's list. They are backed up by now, so
-    # they are replaced one by one; personal lists never are.
-    for _ in range(len(plugin.plan(terms)) + 1):
-        try:
-            # Its advice to redeploy is for people who run it by hand.
-            with contextlib.redirect_stdout(io.StringIO()):
-                return plugin.install(user, terms)
-        except SystemExit as error:
-            found = re.fullmatch(r'Unmanaged or edited (.+), no files changed', str(error))
-            if not found or found[1].endswith(PERSONAL):
-                raise
-            (user / found[1]).unlink()
-    raise SystemExit('安装没有完成，原文件在上面的备份目录里。')
-
-
 def main():
     action = sys.argv[1] if len(sys.argv) == 2 else ''
     if action not in ('install', 'uninstall'):
@@ -137,7 +120,8 @@ def main():
             if not (user / 'wanxiang.schema.yaml').is_file():
                 add_wanxiang(user)
             terms = APP.parent / 'terms.tsv'
-            add_plugin(user, terms if terms.is_file() else None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                plugin.install(user, terms if terms.is_file() else None)
         else:
             back_up(user)
             with contextlib.redirect_stdout(io.StringIO()):

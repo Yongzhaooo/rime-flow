@@ -2,6 +2,7 @@
 import contextlib
 import io
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +100,32 @@ class OwnershipTest(Base):
             self.run_quiet(tool.install, self.user, self.terms)
         self.assertEqual(self.files(), before)
 
+    def test_windows_stops_on_edited_plugin_even_without_a_manifest(self):
+        # Only the Windows host is absent: run the packaged entry point and real file operations.
+        with mock.patch.dict(sys.modules, {'winreg': mock.Mock(), 'install': tool}), \
+                mock.patch.object(sys, 'path', sys.path.copy()):
+            from windows import setup
+        self.install()
+        name = 'lua/mixed_split.lua'
+        self.put(self.user / name, '-- my changes')
+        with mock.patch.object(setup, 'APP', self.project), \
+                mock.patch.object(sys, 'argv', ['setup.py', 'install']), \
+                mock.patch.dict(setup.os.environ, LOCALAPPDATA=str(self.root / 'local')), \
+                mock.patch.object(setup, 'find_weasel', return_value=(self.root, True)), \
+                mock.patch.object(setup, 'user_dir', return_value=self.user), \
+                mock.patch.object(setup, 'stop'), mock.patch.object(setup, 'start') as start, \
+                mock.patch.object(setup, 'deploy') as deploy:
+            for legacy in (False, True):
+                if legacy:
+                    (self.user / tool.MANIFEST).unlink()
+                before = self.files()
+                conflict = 'Unmanaged or edited' if legacy else name
+                with self.subTest(legacy=legacy), self.assertRaisesRegex(SystemExit, conflict):
+                    self.run_quiet(setup.main)
+                self.assertEqual(self.files(), before)
+            deploy.assert_not_called()
+            self.assertEqual(start.call_count, 2)
+
     def test_upgrade_does_not_enable_an_unrelated_dictionary(self):
         self.install(terms=False)
         self.put(self.user / 'mixed_terms.dict.yaml', '# hand-made dictionary\n')
@@ -156,9 +183,10 @@ class OwnershipTest(Base):
         self.assertEqual(code, 0)
         self.assertEqual(self.files(), before)
 
-    def test_upgrade_that_fails_half_way_can_still_be_uninstalled(self):
+    def test_interrupted_upgrade_restores_previous_version_before_uninstall(self):
         before = self.files()
         self.install()
+        installed = self.files()
         self.put(self.project / 'lua/mixed_split.lua', 'lua v2')
         self.put(self.project / 'target/release' / tool.NATIVE, 'dll v2')
         real = shutil.copyfile
@@ -170,11 +198,74 @@ class OwnershipTest(Base):
 
         with mock.patch.object(tool.shutil, 'copyfile', busy), self.assertRaises(SystemExit):
             self.run_quiet(tool.install, self.user)
-        self.assertEqual((self.user / 'lua/mixed_split.lua').read_text(), 'lua v2')
-        self.assertEqual((self.user / 'mixed-input' / tool.NATIVE).read_text(), 'dll')
+        self.assertEqual(self.files(), installed)
         code, said = self.run_quiet(tool.uninstall, self.user)
         self.assertEqual(code, 0, said)
         self.assertEqual(self.files(), before)
+
+    def test_first_install_rolls_back_after_writing_the_dictionary(self):
+        custom = self.user / tool.CUSTOM
+        custom.write_bytes(b'patch:\r\n  menu/page_size: 9\r\n')
+        before = self.files()
+        real = tool.os.replace
+
+        def fail_config(src, dst):
+            if dst == custom:
+                self.assertTrue((self.user / 'mixed_terms.dict.yaml').exists())
+                raise OSError('disk full')
+            return real(src, dst)
+
+        with mock.patch.object(tool.os, 'replace', fail_config), self.assertRaisesRegex(OSError, 'disk full'):
+            self.run_quiet(tool.install, self.user, self.terms)
+        self.assertEqual(self.files(), before)
+        self.assertEqual({p.name for p in self.user.iterdir() if p.is_dir()}, {'wanxiang.userdb'})
+        self.install()
+
+    def test_failed_final_manifest_restores_config_terms_and_original_manifest(self):
+        self.install()
+        self.put(self.terms, '星河\txinghe\t3\n')
+        self.put(self.project / 'lua/mixed_split.lua', 'lua v2')
+        custom = self.user / tool.CUSTOM
+        custom.write_bytes(custom.read_bytes().replace(b'\n', b'\r\n') + b'  menu/page_size: 8')
+        before = self.files()
+        real = tool.os.replace
+        manifests = 0
+
+        def fail_final(src, dst):
+            nonlocal manifests
+            if dst == self.user / tool.MANIFEST:
+                manifests += 1
+                if manifests == 2:
+                    self.assertNotEqual(custom.read_bytes(), before[tool.CUSTOM])
+                    raise OSError('manifest write failed')
+            return real(src, dst)
+
+        with mock.patch.object(tool.os, 'replace', fail_final), self.assertRaisesRegex(OSError, 'manifest write'):
+            self.run_quiet(tool.install, self.user, self.terms)
+        self.assertEqual(self.files(), before)
+        self.install()
+        self.assertEqual((self.user / 'mixed-input/terms.tsv').read_bytes(), self.terms.read_bytes())
+
+    def test_blocked_rollback_keeps_the_unrestored_file_and_reports_where(self):
+        self.install()
+        name = 'lua/mixed_split.lua'
+        self.put(self.project / name, 'lua v2')
+        before = self.files()
+        real = tool.os.replace
+
+        def fail_then_lock(src, dst):
+            if dst == self.user / tool.CUSTOM:
+                raise OSError('config write failed')
+            if dst == self.user / name and dst.read_bytes() == b'lua v2':
+                raise PermissionError('file locked')
+            return real(src, dst)
+
+        with mock.patch.object(tool.os, 'replace', fail_then_lock), self.assertRaises(SystemExit) as error:
+            self.run_quiet(tool.install, self.user)
+        recovery, = self.user.glob('.mixed-install-*')
+        self.assertIn(str(recovery), str(error.exception))
+        self.assertEqual((recovery / 'originals' / name).read_bytes(), before[name])
+        self.assertEqual((self.user / tool.MANIFEST).read_bytes(), before[tool.MANIFEST])
 
     def test_upgrade_after_a_failed_one_finishes(self):
         self.install()
