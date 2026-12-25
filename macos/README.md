@@ -105,7 +105,12 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 
 目标是和 Windows、Linux 的交互一致：按住右 Option 说话，松开出整句候选，空格或回车上屏，左右方向键逐词移动，上下键或数字换词，退格删词，Esc 恢复或取消。
 
-### 结构
+### 触发键和物理按键
+
+触发键是 Rime 的 `Alt_R`，也就是系统眼里的右 Option（`kVK_RightOption`）。鼠须管在 `flagsChanged` 里把 Shift、Control、Option、Command 的按下和松开都交给 Rime：右 Option 是 `Alt_R`，右 Command 是 `Super_R`（[`SquirrelInputController.swift`](https://github.com/rime/squirrel/blob/master/sources/SquirrelInputController.swift)、`MacOSKeyCodes.swift`），所以两个键单独按下都能被 Lua 看到。这里只接管 `Alt_R`，`Super_R` 留给应用的快捷键。
+
+键位对调发生在 HID 层，早于鼠须管。在“系统设置 → 键盘 → 键盘快捷键 → 修饰键”里把 Option 和 Command 对调后，`defaults -currentHost read -g` 里的 `com.apple.keyboard.modifiermapping.*` 会出现 `30064771303 → 30064771302`（右 Command 0xE7 → 右 Option 0xE6）。这时按住**物理右 Command** 就会触发语音，物理右 Option 则变成 Command。这个设置按键盘分别保存，换外接键盘要单独看。
+
 
 ```
 鼠须管进程                                   行云语音.app（launchd 启动）

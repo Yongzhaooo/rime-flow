@@ -56,7 +56,7 @@ install() {
   plutil -replace StandardErrorPath -string "$LOG" "$AGENT"
   plutil -lint -s "$AGENT"
   "$LAUNCHCTL" bootstrap "gui/$(id -u)" "$AGENT"
-  echo "installed; hold right Option in Squirrel to speak (log: $LOG)"
+  echo "installed; hold the key the system calls right Option (Alt_R) in Squirrel to speak (log: $LOG)"
 }
 
 case ${1:-} in
