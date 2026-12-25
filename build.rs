@@ -8,8 +8,13 @@ fn main() {
     // Only the stub's install name is recorded; Squirrel's own librime-lua.dylib serves it.
     if os.as_deref() == Ok("macos") && std::env::var_os("CARGO_FEATURE_SQUIRREL").is_some() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("macos/link");
-        println!("cargo:rerun-if-changed={}", dir.join("librime-lua.tbd").display());
+        println!(
+            "cargo:rerun-if-changed={}",
+            dir.join("librime-lua.tbd").display()
+        );
         println!("cargo:rustc-link-search=native={}", dir.display());
+        // Otherwise the library names itself by its absolute build path.
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/librime_mixed_input.dylib");
     }
     if os.as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");

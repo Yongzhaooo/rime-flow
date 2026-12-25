@@ -125,6 +125,7 @@ Android 剪贴板历史由 Room 管理。系统密钥库保护本机的密钥封
 | 混输句的取舍仍用万象的权重 | 已在内存里，不增加常驻内存 |
 | 中文整句用 8.4 MB 字符模型挑选 | 比 384 MB 的语法模型更准，手机每键约多 1.5 ms，见[选型](sentence-model.md) |
 | Windows 用官方小狼毫加安装包，不改宿主 | 小狼毫 0.18.0 自带 librime 1.18.0，已支持一次给出多个整句 |
+| macOS 用官方鼠须管，插件按 install name 链接鼠须管 `librime-lua.dylib` 里的 Lua 5.4 | 鼠须管关闭了库校验，插件经 `RTLD_LOCAL` 加载，链接 `@rpath/librime-lua.dylib` 后 dyld 复用同一份 Lua，见 [macOS 说明](../macos/README.md) |
 | Android 自己编译 librime 1.17.0 | 上游预编译的 1.16.1 不能一次给出多个整句 |
 | iOS 用 fcitx5-ios，不用仓输入法 | 前者自带 librime 1.17.0，与 Android 底座同源；后者为 1.9.0，不能一次给出多个整句 |
 | iOS 把插件静态链接，词库预先部署，词表用内存映射 | 键盘不能加载外部代码，内存超过约 77 MB 会被结束 |

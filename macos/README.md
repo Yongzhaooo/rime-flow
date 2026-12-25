@@ -1,6 +1,6 @@
 # 行云输入法 macOS 版（方案与进度）
 
-**状态：方案已定，插件代码骨架已写好，还没有编译和实机验证。** 本页是 macOS 路线的方案和证据入口。
+**状态：插件已编译，并在隔离目录里用鼠须管 1.1.2 和 nightly 的真实引擎通过上屏回归；还没有装进鼠须管实际使用。** 本页是 macOS 路线的方案和证据入口。
 
 ## 结论
 
@@ -53,12 +53,25 @@ Rust 核心、Lua 脚本、词表格式、`install.py` 的清单与回滚逻辑�
 
 隔离标记那项测试会弹系统警告，以后不再重复。安装器的做法见下文。
 
+### 真实引擎回归（2026-12-25）
+
+用 `macos/build.sh` 编出 universal 库（rustc 1.101.0），依赖项只有 `@rpath/librime-lua.dylib`、`libSystem`、`libiconv`，库内不含构建机路径。万象 18.4.0 按 Windows CI 的方式用 `eval/revision_env.py` 分别部署到 `.work/env/sq-1.1.2` 和 `.work/env/sq-nightly`；万象 LTS 语法模型的上游文件已更换，与锁定的 SHA-256 不符，所以没有使用，和 Windows CI 一样。
+
+| 检查 | 1.1.2（librime 1.16.0） | nightly（librime 1.19.0） |
+| --- | --- | --- |
+| `eval/check_commit.py`：空格、数字选词、退格、回车、两个开关、记住选择、个人词表增删、整句模型 | 通过 | 通过 |
+| 混输首选：`bangwocheckyixia`、`zhegeconfigurationyouwenti`、`yongpythonxiegjiaobenbazhgeapiceyixia` | 帮我 check 一下；这个 configuration 有问题；用 python 写过脚本把这个 API 测一下 | 同左 |
+| 纯中文首选：`nihao`、`woxiangqubeijing`、`womenquchifan`、`jintiantianqibucuo`、`xianshiqi`、`zhejianshiqingwomenyaohaohaotaolun`，错键 `jintiantisnqihenhao` | 全部正确，错键修成“今天天气很好” | 同左 |
+| 多个整句候选 | 没有：第 2、3 项只是前缀，`max_sentences` 不生效 | 有：如“小名在公园里跑步”，整句优选可用 |
+| `macos/install.sh install` → 打字 → `uninstall` → 打字，用户目录为副本 | 安装后 5 条全部正确并提示 1.16.0 缺整句优选；卸载后混输与错键修正消失，`nihao` 等照常，文件与原副本一致（部署产物除外） | 同左，没有版本提示 |
+
+这些在 Python 进程里驱动鼠须管的 librime，走的是同一个插件加载器和同一个 Lua。没有覆盖鼠须管进程自身的签名环境，那部分由前面的 hardened runtime 模拟补充。
+
 ### 还没有验证
 
-- 在鼠须管进程里真正加载 Rust 编译的 `librime_mixed_input.dylib`，以及万象方案的部署和打字。上面只证明了同样链接方式的 C 模块可以加载。
-- Rust 的 `--features squirrel` 构建本身（本机没有 cargo，还没编译过）。
-- 鼠须管的候选窗、失焦、长时间使用和逐键耗时。
-- Intel Mac 和 Rosetta。
+- 装进 `/Library/Input Methods` 的鼠须管进程里实际加载插件，以及候选窗、失焦、长时间使用和逐键耗时。
+- 安装器清除下载隔离标记：只有单元测试（模拟 `xattr`）覆盖，没有用真实隔离文件测试，以免再触发系统警告。
+- Intel Mac 和 Rosetta（x86_64 那一半只编译过）。
 
 ## 实现
 
@@ -71,19 +84,17 @@ Rust 核心、Lua 脚本、词表格式、`install.py` 的清单与回滚逻辑�
 | `macos/link/librime-lua.tbd` | 链接用的符号描述文件：只记录 install name 和 8 个函数，不含鼠须管的二进制 |
 | `lua/mixed_split.lua`、`lua/mixed_rank.lua` | 在 Lua 5.4 的候选路径中加入 `librime_mixed_input.dylib` |
 | `tools/install.py` | macOS 上安装 `librime_mixed_input.dylib`，安装前检查它导出 `luaopen_rime_mixed_split` 并链接了 `@rpath/librime-lua.dylib`；复制后只清除这个库的下载隔离标记 |
+| `macos/build.sh` | 编 arm64 + x86_64 合成 universal 库，去掉构建机路径，检查依赖项 |
+| `macos/install.sh` | 包装 `tools/install.py install/uninstall`，默认目录 `~/Library/Rime`，检查鼠须管和 librime 版本，结束后 `Squirrel --reload` |
+| `tools/check.sh` | 检查 `macos/*.sh`；在 macOS 上另跑一次 `--features squirrel` 的 clippy |
 
 `squirrel` 默认关闭，所以 macOS 上不加 feature 的 `cargo build` 和 `cargo test` 行为不变。它和 `static-host`（iOS 的 Mac 宿主）不要同时开启。
 
-构建（需要 Rust）：
+构建（需要 Rust 和两个 Apple 目标）：
 
 ```bash
-cargo build --locked --release --lib --features squirrel
-# 发布用 universal：
-rustup target add x86_64-apple-darwin
-cargo build --locked --release --lib --features squirrel --target aarch64-apple-darwin
-cargo build --locked --release --lib --features squirrel --target x86_64-apple-darwin
-lipo -create target/{aarch64,x86_64}-apple-darwin/release/librime_mixed_input.dylib \
-  -output target/release/librime_mixed_input.dylib
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 ```
 
 只用 `--lib`：`mixed-query` 命令行程序不应链接鼠须管的 Lua。
@@ -98,10 +109,23 @@ lipo -create target/{aarch64,x86_64}-apple-darwin/release/librime_mixed_input.dy
 - `mixed_voice.lua` 的交接文件用 Windows DPAPI 加密，macOS 要改用钥匙串。这属于[数据边界](../docs/architecture.md#数据边界)的改动，需要单独验证。
 - macOS 自带听写可以先顶上，正如 iOS 版的说明。
 
-## 下一步（每步都需要先确认）
+## 本机开发环境
 
-1. 安装 Rust：`brew install rustup`，然后 `rustup default stable`；做 universal 构建时再执行 `rustup target add x86_64-apple-darwin`。另装 `brew install uv shellcheck` 来跑 `tools/check.sh`（actionlint 和 Python 依赖由 uv 临时提供）。
-2. 编译 `--features squirrel`，用 `otool -L` 确认依赖项只有 `@rpath/librime-lua.dylib` 和系统库。
-3. **不装鼠须管的隔离引擎测试**：在 `.work/macos/` 解包鼠须管，生成 `private/` 词表，用 `eval/env.py` 部署万象副本，再运行 `python3 -B eval/check_commit.py --lib <解包目录>/Squirrel.app/Contents/Frameworks/librime.1.dylib --shared <解包目录>/Squirrel.app/Contents/SharedSupport --env .work/env/stock`。1.1.2 和 nightly 各跑一次，同时对比混输和纯中文。
-4. 安装鼠须管：这会写入 `/Library/Input Methods/Squirrel.app` 并注册输入法。机器上已有日用的 `~/Library/Rime` 时，先整份备份，再决定在哪个目录试用。
-5. 实机试用：`python3 -B tools/install.py install ~/Library/Rime`，然后 `"/Library/Input Methods/Squirrel.app/Contents/MacOS/Squirrel" --reload`，在文本编辑里输入 `bangwocheckyixia`。回滚用 `tools/install.py uninstall` 再重新部署。
+`brew install rustup uv shellcheck pulseaudio pkgconf`，然后 `rustup default stable` 和 `rustup target add x86_64-apple-darwin`。`pulseaudio` 和 `pkgconf` 只用于在 macOS 上编译和测试语音核心（`tools/check.sh` 的 Voice core 一步）：缺少 `pkgconf` 时，libpulse 的构建脚本会退回 GNU 链接器才认识的 `-l:` 写法，Apple 链接器会报错。
+
+隔离引擎回归：
+
+```bash
+uv run --no-project --with pypinyin==0.55.0 --with psutil python -B tools/bootstrap.py
+pkgutil --expand-full Squirrel-1.1.2.pkg .work/macos/pkg   # 只解包，不安装
+A=.work/macos/pkg/Payload/Squirrel.app/Contents             # nightly 包多一层 Squirrel-component.pkg
+python3 -B eval/revision_env.py --lib $A/Frameworks/librime.1.dylib --shared $A/SharedSupport \
+  --src .work/wanxiang-src --out .work/env/sq
+python3 -B eval/check_commit.py --lib $A/Frameworks/librime.1.dylib --shared $A/SharedSupport --env .work/env/sq
+```
+
+## 下一步
+
+1. 安装鼠须管（需要确认）：会写入 `/Library/Input Methods/Squirrel.app` 并注册输入法。推荐 nightly 或之后基于 librime 1.17+ 的正式版，否则没有整句优选。已有日用的 `~/Library/Rime` 时先整份备份。
+2. 实机试用：`macos/install.sh install`，在文本编辑里输入 `bangwocheckyixia`，按空格应得到“帮我 check 一下”；再检查 `Ctrl+R` 改词、开关菜单和失焦提交。回滚用 `macos/install.sh uninstall`。
+3. 之后再做：免编译的发布包（插件库、Lua、词表和安装脚本，参照 Windows 的 zip），以及 GitHub Actions 的 macOS 构建与引擎检查。

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The checks to run before a commit; CI runs the same script. Needs Rust, uv and, on Linux, libpulse.
+# The checks to run before a commit; CI runs the same script. Needs Rust, uv and, on Linux, libpulse
+# (on macOS: brew install pulseaudio pkgconf).
 # Typing in a real engine is covered by eval/check_commit.py, which CI runs with Weasel on Windows.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -12,12 +13,16 @@ fi
 
 step 'Workflows and shell scripts'
 uv run -q --no-project --with actionlint-py==1.7.7.23 --with shellcheck-py==0.10.0.1 bash -c \
-  'actionlint && shellcheck -x -P android/fcitx5 android/fcitx5/*.sh android/fcitx5/test/*.sh windows/*.sh tools/*.sh'
+  'actionlint && shellcheck -x -P android/fcitx5 android/fcitx5/*.sh android/fcitx5/test/*.sh windows/*.sh macos/*.sh tools/*.sh'
 
 step 'Plugin'
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+# Only Squirrel's Lua can satisfy this library, so it is linted, not loaded.
+if [[ $(uname -s) == Darwin ]]; then
+  cargo clippy --locked --lib --features squirrel -- -D warnings
+fi
 
 step 'Voice core'
 (cd voice/core && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
