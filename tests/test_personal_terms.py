@@ -1,7 +1,11 @@
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from tools import recent_choices
 from tools.profile_terms import (CHOICES, JOURNAL, MARK, PACK, TERMS, Profile, Refused, init, parse, plan_add,
                                  plan_restore, plan_undo, review, show)
 
@@ -99,6 +103,36 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaises(Refused):  # a used directory, such as the everyday one
             (self.root / MARK).unlink()
             init(self.root)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows refuses to open the LOCK file instead')
+    def test_refuses_while_another_process_holds_the_database(self):
+        (self.root / CHOICES).write_bytes(b'gpu\t3\n')
+        recent = self.root / recent_choices.FILE
+        recent.write_text(recent_choices.HEADER + '\n' + ''.join(
+            f'{i}-0-0\t{i}\tta\t她\t+\t.\n' for i in range(9)), encoding='utf-8')
+        before = recent.read_bytes()
+        lock = self.root / 'stats.userdb/LOCK'
+        lock.parent.mkdir()
+        lock.touch()
+        # The lock LevelDB takes on Linux and macOS: opening the file still succeeds.
+        engine = subprocess.Popen(
+            [sys.executable, '-c', 'import fcntl, sys; f = open(sys.argv[1], "r+b"); '
+             'fcntl.lockf(f, fcntl.LOCK_EX); print("held", flush=True); sys.stdin.read()', str(lock)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(engine.stdout.readline(), 'held\n')
+            with self.assertRaises(Refused):
+                self.write(plan_undo(self.profile, 'gpu', 'choices'))
+            for command in (['compact', str(self.root)], ['forget', str(self.root), 'ta']):
+                with self.assertRaises(SystemExit):
+                    recent_choices.main(command)
+            self.assertEqual((self.root / CHOICES).read_bytes(), b'gpu\t3\n')
+            self.assertEqual(recent.read_bytes(), before)
+        finally:
+            engine.communicate()
+        self.write(plan_undo(self.profile, 'gpu', 'choices'))
+        recent_choices.main(['compact', str(self.root)])
+        self.assertLess(len(recent.read_bytes()), len(before))
 
 
 if __name__ == '__main__':

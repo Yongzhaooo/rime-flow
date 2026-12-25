@@ -15,6 +15,11 @@ import tempfile
 import time
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 FILE = 'mixed-input/recent.tsv'
 HEADER = '# mixed_recent v1'
 RECORD = re.compile(r"^(\d+-\d+-\d+)\t(\d+)\t([a-z][a-z']{0,23})\t([^\t]+)\t([+-])\t\.$")
@@ -77,11 +82,16 @@ def leader(texts, k=K):
 
 
 def running(user):
-    """Databases an engine holds open; LevelDB keeps its LOCK file exclusively open."""
+    """Databases an engine holds open.
+
+    LevelDB opens its LOCK file exclusively on Windows; elsewhere it only takes an fcntl lock on it.
+    """
     held = []
     for lock in user.rglob('*.userdb/LOCK'):
         try:
-            lock.open('r+b').close()
+            with lock.open('r+b') as f:
+                if fcntl:
+                    fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             held.append(lock.parent.name)
     return held
