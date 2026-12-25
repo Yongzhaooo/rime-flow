@@ -2,7 +2,10 @@
 # Builds "Rime Flow Voice.app" and installs it as a LaunchAgent; see macos/README.md#语音.
 #
 #   macos/voice.sh build [APP]   assemble the app (default target/macos/Rime Flow Voice.app)
-#   macos/voice.sh install       build, copy to ~/Applications and start it at login
+#   macos/voice.sh install [--keep [DIR]]
+#                                build, copy to ~/Applications and start it at login; --keep
+#                                saves every sentence with its audio, encrypted (default DIR
+#                                ~/Library/Application Support/rime-flow/recordings)
 #   macos/voice.sh uninstall     stop it and remove the app and the LaunchAgent
 #
 # The model comes from voice/fetch_model.sh. The first recording asks for microphone access.
@@ -19,6 +22,7 @@ AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
 MODEL=${RIME_FLOW_MODEL:-"$HOME/Library/Application Support/rime-flow/voice-model"}
 RIME=${RIME_FLOW_RIME:-"$HOME/Library/Rime"}
 LOG="$HOME/Library/Logs/rime-flow-voice.log"
+KEEP=
 
 build() {
   local app=$1
@@ -53,12 +57,19 @@ install() {
     "$INSTALLED/Contents/MacOS/rime-flow-voice" --model "$MODEL" --rime "$RIME"; do
     plutil -insert ProgramArguments -string "$arg" -append "$AGENT"
   done
+  if [[ -n $KEEP ]]; then
+    mkdir -p "$KEEP"
+    chmod 700 "$KEEP"
+    plutil -insert ProgramArguments -string --keep -append "$AGENT"
+    plutil -insert ProgramArguments -string "$KEEP" -append "$AGENT"
+  fi
   plutil -replace StandardErrorPath -string "$LOG" "$AGENT"
   plutil -lint -s "$AGENT"
   "$LAUNCHCTL" bootstrap "gui/$(id -u)" "$AGENT"
   echo "installed; in Squirrel hold right Option to speak (log: $LOG)"
   # A swapped Option and Command moves the trigger to another physical key: say which.
   python3 -B "$ROOT/macos/trigger_key.py" || true
+  if [[ -n $KEEP ]]; then echo "saving recordings in $KEEP"; fi
 }
 
 case ${1:-} in
@@ -66,6 +77,12 @@ case ${1:-} in
     build "${2:-$ROOT/target/macos/$NAME}"
     ;;
   install)
+    if [[ ${2:-} == --keep ]]; then
+      KEEP=${3:-"$HOME/Library/Application Support/rime-flow/recordings"}
+    elif [[ -n ${2:-} ]]; then
+      sed -n '2,13p' "$0" >&2
+      exit 2
+    fi
     install
     ;;
   uninstall)
@@ -75,7 +92,7 @@ case ${1:-} in
     echo "removed $LABEL"
     ;;
   *)
-    sed -n '2,10p' "$0" >&2
+    sed -n '2,13p' "$0" >&2
     exit 2
     ;;
 esac

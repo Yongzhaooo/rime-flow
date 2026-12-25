@@ -56,6 +56,85 @@ mod linux {
         Ok(bytes)
     }
 
+    /// Puts the base64 key in the desktop keyring; the secret goes through a pipe, never argv.
+    #[cfg(not(target_os = "macos"))]
+    fn store(id: &str, encoded: &str) -> io::Result<()> {
+        let mut child = Command::new("secret-tool")
+            .args([
+                "store",
+                "--label=Rime Flow recordings",
+                "application",
+                "rime-flow",
+                "archive",
+                id,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let written = child.stdin.take().unwrap().write_all(encoded.as_bytes());
+        if !child.wait()?.success() || written.is_err() {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn lookup(id: &str) -> io::Result<Zeroizing<Vec<u8>>> {
+        let result = Command::new("secret-tool")
+            .args(["lookup", "application", "rime-flow", "archive", id])
+            .output()?;
+        let mut secret = Zeroizing::new(result.stdout);
+        if !result.status.success() {
+            return Err(unavailable());
+        }
+        let end = secret.trim_ascii_end().len();
+        secret.truncate(end);
+        Ok(secret)
+    }
+
+    /// macOS: the login keychain, through `security`. Its interactive mode reads the command
+    /// from stdin, so the secret stays out of argv; the item then trusts `/usr/bin/security`,
+    /// which a rebuilt, re-signed app does not change.
+    #[cfg(target_os = "macos")]
+    const SECURITY: &str = "/usr/bin/security";
+    #[cfg(target_os = "macos")]
+    const SERVICE: &str = "rime-flow-recordings";
+
+    #[cfg(target_os = "macos")]
+    fn store(id: &str, encoded: &str) -> io::Result<()> {
+        let mut child = Command::new(SECURITY)
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // Both the id (hex) and the key (base64) are free of spaces and quotes.
+        let line = Zeroizing::new(format!(
+            "add-generic-password -s {SERVICE} -a {id} -l \"Rime Flow recordings\" -w {encoded}\n"
+        ));
+        let written = child.stdin.take().unwrap().write_all(line.as_bytes());
+        if !child.wait()?.success() || written.is_err() {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn lookup(id: &str) -> io::Result<Zeroizing<Vec<u8>>> {
+        let result = Command::new(SECURITY)
+            .args(["find-generic-password", "-s", SERVICE, "-a", id, "-w"])
+            .stderr(Stdio::null())
+            .output()?;
+        let mut secret = Zeroizing::new(result.stdout);
+        if !result.status.success() {
+            return Err(unavailable());
+        }
+        let end = secret.trim_ascii_end().len();
+        secret.truncate(end);
+        Ok(secret)
+    }
+
     // A directory holds only an opaque identifier. Never replace an unavailable secret
     // with a new one: doing that would strand every previously saved utterance.
     fn key_id(directory: &Path, create: bool) -> io::Result<String> {
@@ -69,21 +148,7 @@ mod linux {
             let id = format!("{:032x}", u128::from_le_bytes(random()?));
             let key = Zeroizing::new(random::<32>()?);
             let encoded = Zeroizing::new(STANDARD.encode(&key[..]));
-            let mut child = Command::new("secret-tool")
-                .args([
-                    "store",
-                    "--label=Rime Flow recordings",
-                    "application",
-                    "rime-flow",
-                    "archive",
-                    &id,
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?;
-            let written = child.stdin.take().unwrap().write_all(encoded.as_bytes());
-            if !child.wait()?.success() || written.is_err() {
+            if store(&id, &encoded).is_err() || lookup(&id)?.as_slice() != encoded.as_bytes() {
                 return Err(unavailable());
             }
             use std::os::unix::fs::OpenOptionsExt;
@@ -105,16 +170,10 @@ mod linux {
     impl Vault {
         pub fn load(directory: &Path, create: bool) -> io::Result<Self> {
             let id = key_id(directory, create)?;
-            let result = Command::new("secret-tool")
-                .args(["lookup", "application", "rime-flow", "archive", &id])
-                .output()?;
-            let encoded = Zeroizing::new(result.stdout);
-            if !result.status.success() {
-                return Err(unavailable());
-            }
+            let encoded = lookup(&id)?;
             let key = Zeroizing::new(
                 STANDARD
-                    .decode(encoded.trim_ascii_end())
+                    .decode(encoded.as_slice())
                     .map_err(|_| unavailable())?,
             );
             Self::new(&key)

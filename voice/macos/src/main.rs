@@ -1,6 +1,6 @@
 //! macOS voice agent. Run from "Rime Flow Voice.app" by launchd; see macos/README.md.
 //!
-//!   rime-flow-voice-macos --core PATH --model DIR [--rime DIR] [--socket PATH]
+//!   rime-flow-voice-macos --core PATH --model DIR [--rime DIR] [--keep DIR] [--socket PATH]
 //!
 //! It starts the speech core at once, so that the model is loaded before the first key, and
 //! answers one client at a time on a socket that only the current user can open.
@@ -155,16 +155,18 @@ fn default_socket() -> PathBuf {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut core, mut model, mut rime, mut socket) = (None, None, None, default_socket());
+    let (mut core, mut model, mut rime, mut keep) = (None, None, None, None);
+    let mut socket = default_socket();
     while let Some(flag) = args.next() {
         let value = args.next().map(PathBuf::from);
         match (flag.as_str(), value) {
             ("--core", Some(v)) => core = Some(v),
             ("--model", Some(v)) => model = Some(v),
             ("--rime", Some(v)) => rime = Some(v),
+            ("--keep", Some(v)) => keep = Some(v),
             ("--socket", Some(v)) => socket = v,
             _ => {
-                eprintln!("usage: rime-flow-voice-macos --core PATH --model DIR [--rime DIR] [--socket PATH]");
+                eprintln!("usage: rime-flow-voice-macos --core PATH --model DIR [--rime DIR] [--keep DIR] [--socket PATH]");
                 std::process::exit(2);
             }
         }
@@ -177,6 +179,10 @@ fn main() {
     command.arg("--model").arg(model);
     if let Some(rime) = rime {
         command.arg("--rime").arg(rime);
+    }
+    // Saves every confirmed or rejected sentence with its audio, encrypted; see voice/README.md.
+    if let Some(keep) = keep {
+        command.arg("--keep").arg(keep);
     }
     let mut process = Process::new(command);
     if let Err(reason) = process.ensure() {

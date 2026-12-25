@@ -93,7 +93,7 @@ python -B -X utf8 voice/windows/install.py install --toolchain stable-x86_64-pc-
 
 默认关闭。填入“保存录音和识别结果的目录”后，确认或放弃候选时，核心在后台把录音与文字加密存为一条 `.rfv`。出候选前取消不保存。清空设置会停止保存，不删除已有记录。密钥或目录不可用时不回退到明文。保存失败不撤销已上屏的文字。每小时语音约 115 MB。
 
-Linux 需要 `secret-tool` 和可用的桌面密钥环（Secret Service），请连同目录里的隐藏文件 `.voice-key-id` 一起保留；真正的密钥在密钥环中。Windows 使用当前用户 DPAPI。仅复制目录到另一台设备不能恢复录音。它们不隔离能以同一系统用户身份访问密钥的程序。升级前的 WAV 和 TSV 不会被自动改写、加密或删除。
+macOS 用 `macos/voice.sh install --keep [目录]` 打开（默认 `~/Library/Application Support/rime-flow/recordings`，权限 0700），不带 `--keep` 重装即关闭；密钥经 `/usr/bin/security` 存进登录钥匙串，服务名 `rime-flow-recordings`。Linux 需要 `secret-tool` 和可用的桌面密钥环（Secret Service），请连同目录里的隐藏文件 `.voice-key-id` 一起保留；真正的密钥在密钥环中。Windows 使用当前用户 DPAPI。仅复制目录到另一台设备不能恢复录音。它们不隔离能以同一系统用户身份访问密钥的程序。升级前的 WAV 和 TSV 不会被自动改写、加密或删除。
 
 只在需要核对时运行 `rime-flow-voice --export-recordings 加密目录 不存在的新目录`。**导出目录是明文**，包含 16 kHz WAV 和 `recordings.tsv`（文件名、秒数、`accept` 或 `reject`、`recognized` 和 `spoken`）。用本机私有目录，不要放入仓库或同步盘。导出中断时可能已有部分文件；重试要另选新目录。
 

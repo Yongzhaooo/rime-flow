@@ -137,7 +137,7 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 | 交给 Rime 的视图格式（`voice/windows/src/rime.rs` 的 `format`） | 同上 |
 | 候选框里的绘制（`lua/mixed_voice.lua`） | 复用解析和绘制，只换读取方式（下一步） |
 | 词表 | 读 `~/Library/Rime` 的 `mixed-input/terms.tsv` 等，规则同[语音说明](../voice/README.md#词库) |
-| 加密保存录音 | 暂不支持：Linux 用 Secret Service，macOS 要改用钥匙串，默认关闭不受影响 |
+| 加密保存录音（实验模式） | 同一份 `keep.rs` 和 `vault.rs`，密钥放登录钥匙串（经 `/usr/bin/security`，密钥走标准输入，重签 App 不触发钥匙串授权）。`macos/voice.sh install --keep` 打开，默认关闭 |
 
 ### 实测：X-ASR 480 ms 在 Apple M5 上（2026-12-25）
 
