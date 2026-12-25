@@ -258,7 +258,12 @@ def main(argv=None):
         pt.write(pending, json.dumps({'entry': entry, 'before': digest(profile.text(pt.TERMS)),
                                       'after': digest(''.join(changes.get(pt.TERMS, profile.lines(pt.TERMS))))},
                                      ensure_ascii=False) + '\n')
-        redeploy = profile.save(changes, entry, profile.version())
+        try:
+            redeploy = profile.save(changes, entry, profile.version())
+        except pt.Refused:
+            # save refuses before it writes anything, so there is no change to finish later.
+            pending.unlink()
+            raise
         pending.unlink()
         print(f'written as {entry["id"]}; start the engine again' + (' and redeploy' if redeploy else ''))
         return 0

@@ -4,8 +4,10 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import import_terms as it
+from tools import profile_terms as pt
 from tools.profile_terms import JOURNAL, TERMS, Profile, Refused, init
 
 
@@ -131,6 +133,52 @@ class ImportTest(unittest.TestCase):
     def test_case_variants_keep_one_spelling(self):
         weight, _ = it.supported('terms', [self.file('c.tsv', 'reqs\treqs\t2\nReqs\treqs\t5\n')])
         self.assertEqual(weight, {('Reqs', 'reqs'): 5})
+
+    def test_refused_write_does_not_block_later_commands(self):
+        notes = self.file('a.md', '`herdr` `herdr`\n')
+        with mock.patch.object(Profile, 'running', return_value=['x.userdb']):
+            self.assertIn('an engine still uses this profile', self.add('notes', notes))
+        self.assertFalse((self.root / it.PENDING).exists())
+        # Nothing was written, so editing the list by hand is not a conflict.
+        (self.root / TERMS).write_text('mine\tmine\t1\n', encoding='utf-8')
+        self.assertIn('written as 1', self.add('notes', notes))
+        self.assertEqual(self.terms(), 'mine\tmine\t1\nherdr\therdr\t2\n')
+
+    def interrupt(self, name):
+        """Import a term, but fail when `name` is about to be written."""
+        real = pt.write
+
+        def write(path, text):
+            if path == self.root / name:
+                raise OSError('disk full')
+            real(path, text)
+
+        with mock.patch.object(pt, 'write', write):
+            self.assertIn('disk full', self.add('notes', self.file('a.md', '`herdr` `herdr`\n')))
+        self.assertTrue((self.root / it.PENDING).exists())
+
+    def test_write_cut_short_before_the_terms_is_dropped(self):
+        self.interrupt(TERMS)
+        self.assertIn('not written; dropped', self.cli('sources', self.root))
+        self.assertEqual((self.terms(), self.profile.journal()), ('', []))
+        self.assertFalse((self.root / it.PENDING).exists())
+
+    def test_write_cut_short_before_the_journal_is_finished(self):
+        self.interrupt(JOURNAL)
+        # The engine must be stopped for the rest of the write too.
+        with mock.patch.object(Profile, 'running', return_value=['x.userdb']):
+            self.assertIn('an engine still uses this profile', self.cli('sources', self.root))
+        self.assertIn('was finished', self.cli('sources', self.root))
+        self.assertEqual(self.terms(), 'herdr\therdr\t2\n')
+        self.assertEqual([e['op'] for e in self.profile.journal()], ['import'])
+        self.assertFalse((self.root / it.PENDING).exists())
+
+    def test_hand_edit_after_a_write_cut_short_is_left_alone(self):
+        self.interrupt(JOURNAL)
+        (self.root / TERMS).write_text('mine\tmine\t1\n', encoding='utf-8')
+        self.assertIn('compare it with', self.cli('sources', self.root))
+        self.assertEqual(self.terms(), 'mine\tmine\t1\n')
+        self.assertTrue((self.root / it.PENDING).exists())
 
 
 if __name__ == '__main__':
