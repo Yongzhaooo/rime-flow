@@ -81,16 +81,26 @@ def deploy(weasel, user, expected):
 
 
 def add_wanxiang(user):
-    """Copy the bundled Wanxiang, keeping every file the user already has."""
+    """Copy the bundled Wanxiang, keeping every file the user already has.
+
+    A copy cut short is finished by the next run: a file gets its name only when complete, and
+    the schema, whose presence means that Wanxiang is there, comes last.
+    """
     kept = []
     source = APP / 'wanxiang'
-    for path in sorted(p for p in source.rglob('*') if p.is_file()):
+    schema = source / 'wanxiang.schema.yaml'
+    for path in sorted((p for p in source.rglob('*') if p.is_file()), key=lambda p: (p == schema, p)):
         target = user / path.relative_to(source)
         if target.exists():
             kept.append(str(path.relative_to(source)))
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+        part = target.with_name(target.name + '.rime-flow-part')
+        try:
+            shutil.copyfile(path, part)
+            os.replace(part, target)
+        finally:
+            part.unlink(missing_ok=True)
     print('已加入万象拼音方案。' + (f'保留了你原有的 {", ".join(kept)}。' if kept else ''))
 
 

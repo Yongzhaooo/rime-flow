@@ -82,9 +82,13 @@ def fetch_model(archive):
                 if member.isfile() and len(name.parts) == 2 and name.parts[0] == MODEL and name.name.startswith(MODEL_FILES):
                     with tar.extractfile(member) as source, open(staging / name.name, 'wb') as target:
                         shutil.copyfileobj(source, target)
-        # Moved in only when complete, so a broken download never looks installed.
-        MODEL_DIR.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(staging), MODEL_DIR)
+        # Renamed only when complete, so a broken download never looks installed. The temporary
+        # directory may be on another drive, where a move is a copy that can stop half way.
+        part = MODEL_DIR.with_name(MODEL_DIR.name + '.part')
+        shutil.rmtree(part, ignore_errors=True)
+        part.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(staging), part)
+        os.replace(part, MODEL_DIR)
     print(f'model ready: {MODEL_DIR}')
 
 
