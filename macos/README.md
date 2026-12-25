@@ -14,7 +14,7 @@ macOS 沿用 Windows 的做法：使用官方[鼠须管](https://github.com/rime
 | 插件形态 | `rime_mixed_input.dll`，链接 `rime.dll` 里的 Lua | 静态链接进 App | `librime_mixed_input.dylib`，链接鼠须管 `librime-lua.dylib` 里的 Lua |
 | Lua | 5.4 | 5.4（fcitx5-prebuilder） | 5.4.6（1.1.2）、5.4.9（nightly） |
 | 安装 | 安装包 + `tools/install.py` | IPA 自签 | `tools/install.py`，以后再做安装包 |
-| 语音 | 实验版托盘程序 | 无 | 本阶段不做 |
+| 语音 | 实验版托盘程序 | 无 | 开发中：Rime 内触发 + 独立语音 App，见[语音](#语音) |
 
 Rust 核心、Lua 脚本、词表格式、`install.py` 的清单与回滚逻辑都直接复用。只有原生库的链接方式和文件名是 macOS 专有的。`ios/build.py` 在 Mac 上用 fcitx5-prebuilder 的 librime 搭的“宿主引擎”只用于 iOS，不是鼠须管的路径。
 
@@ -101,13 +101,92 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 
 **下载隔离标记。** 本机编译的库没有这个标记。用户从网上下载的发布包解压后，每个文件都带着它，鼠须管会拒绝加载未公证的库。安装器复制完插件库后会清除这个标记，因为运行安装就代表用户同意使用它。以后如果有开发者签名和公证，可以改为保留标记。
 
-## 语音的边界
+## 语音
 
-本阶段只做键盘混输和就地改词，语音以后单独评估：
+目标是和 Windows、Linux 的交互一致：按住右 Option 说话，松开出整句候选，空格或回车上屏，左右方向键逐词移动，上下键或数字换词，退格删词，Esc 恢复或取消。
 
-- 桌面语音核心是独立进程，前端各端不同。Linux 靠 Fcitx5 的辅助行，Windows 靠托盘程序加 F24 和 DPAPI 交接文件。macOS 要另写一个常驻程序，需要麦克风权限（TCC）、全局按键监听（辅助功能或输入监控权限），还要和鼠须管交接预览，这些都要单独设计和签名。
-- `mixed_voice.lua` 的交接文件用 Windows DPAPI 加密，macOS 要改用钥匙串。这属于[数据边界](../docs/architecture.md#数据边界)的改动，需要单独验证。
-- macOS 自带听写可以先顶上，正如 iOS 版的说明。
+### 结构
+
+```
+鼠须管进程                                   行云语音.app（launchd 启动）
+  librime → lua/mixed_voice.lua               rime-flow-voice-macos（voice/macos）
+            └ librime_mixed_input.dylib ──socket──┤  session.rs、rime.rs（与 Windows 共用）
+                                                   └ rime-flow-voice 核心（voice/core，子进程）
+                                                        └ AudioToolbox 录音、X-ASR 识别
+```
+
+- **触发键由 Rime 看到。** 鼠须管把右 Option 的按下和松开都交给 Rime，Lua 处理器接住后转给代理。不需要全局键盘钩子、辅助功能或输入监控权限。只在鼠须管是当前输入法时可用，这一点和 Fcitx5 版相同。
+- **上屏是输入法自己的上屏。** 代理回复的视图和 Windows 交给小狼毫的是同一种格式（`rime::format`），`mixed_voice.lua` 照原样画在鼠须管的候选框里，确认后由鼠须管上屏。不合成按键。
+- **失焦和密码框。** 输入上下文消失时插件发 `focus`，代理丢弃会话，不留文字。macOS 在安全输入框里会停用第三方输入法，所以密码框里不会触发。
+- **为什么要单独的 App。** macOS 的麦克风授权记在“负责的 App”名下。鼠须管没有声明 `NSMicrophoneUsageDescription`，它拉起的子进程录音会被拒绝（按系统规则推断，未实测）。所以代理放在自己的 `.app` 里（`voice/macos/Info.plist`），由 launchd 启动，第一次录音时系统弹窗询问一次。
+- **socket。** `~/Library/Application Support/rime-flow/voice/agent.sock`，目录 0700、socket 0600，接受连接前用 `getpeereid` 核对是同一用户；已有代理在运行时第二个拒绝启动。请求一行一个：`key NAME 1|0` 或 `focus`；回答 `pass` 或一个视图块。文字只在内存里，不像 Windows 那样经过加密文件。
+- **实时预览暂不做。** Rime 只在有按键时刷新界面，按住期间显示“正在听…”，松开后直接出整句。要边说边出字，需要代理自己画一个不抢焦点的预览窗，作为第二阶段。
+
+### 和其他端共用的部分
+
+| 部分 | macOS 的做法 |
+| --- | --- |
+| 识别、尾音、清洗、专名、逐词替换、热词、诊断日志（`voice/core`） | 原样复用，核心只把录音换成 AudioToolbox（`src/mic.rs`），不再依赖 PulseAudio |
+| 会话逻辑和按键语义（`voice/windows/src/session.rs`） | 原文件用 `#[path]` 引入，不复制 |
+| 交给 Rime 的视图格式（`voice/windows/src/rime.rs` 的 `format`） | 同上 |
+| 候选框里的绘制（`lua/mixed_voice.lua`） | 复用解析和绘制，只换读取方式（下一步） |
+| 词表 | 读 `~/Library/Rime` 的 `mixed-input/terms.tsv` 等，规则同[语音说明](../voice/README.md#词库) |
+| 加密保存录音 | 暂不支持：Linux 用 Secret Service，macOS 要改用钥匙串，默认关闭不受影响 |
+
+### 实测：X-ASR 480 ms 在 Apple M5 上（2026-12-25）
+
+模型由 `voice/fetch_model.sh` 下载到 `~/Library/Application Support/rime-flow/voice-model`（下载 127 MB，解压后 162 MB，SHA-256 与脚本一致）。音频是 macOS `say -v Tingting` 合成的 16 kHz 公开句子：20 条短句（1.4–3.9 秒）和 3 条长句（11.7–14.6 秒），放在 `.work/macos/voice-bench/`。用 `rime-flow-voice --wav` 回放，不开麦克风，每种设置跑 3 遍。
+
+| 设置 | 短句 松键到候选 P50 / P95 | 长句 P50 / P95 | 峰值内存 |
+| --- | --- | --- | --- |
+| 2 线程（默认），说完即松键 | 60 / 62 ms | 48 / 62 ms | 437 MiB |
+| 2 线程，提前 300 ms 松键 | 222 / 268 ms | 223 / 230 ms | 443 MiB |
+| 4 线程，说完即松键 | 62 / 139 ms | 52 / 64 ms | 443 MiB |
+
+“松键到候选”是收尾识别加尾音判定的时间（尾音按实时音频计），不含麦克风缓冲、socket 和候选框绘制；socket 往返实测 0.1–0.3 ms。提前松键时多出的时间几乎都在等话说完，这是设计行为。4 线程没有更快，反而有长尾，保持默认 2 线程。加载模型加一条短句约 1.0 秒（Windows 约 10 秒）。23 条音频总计 81.6 秒，整批处理 3.9–4.3 秒。
+
+达到短句 P95 100 ms 的目标，和 Linux 隔离环境的 76–83 ms 同一水平。不建议走 CoreML 或 Metal：sherpa-onnx 2.0.4 的 macOS 静态库没有 CoreML 执行器，ONNX Runtime 没有 Metal 后端，模型又是 INT8 量化。
+
+准确率：忽略空格、标点和大小写，23 条中 18 条完全一致。错的 5 条都是合成语音念英文词，如 Python 成“P 三”、GitHub 成“G Hive”、pull request 成“glow request”。这反映的是 TTS 的发音，不代表真人口述的准确率。
+
+### 进度和下一步
+
+已完成（`feat/macos`）：
+- `voice/core/src/mic.rs`：AudioToolbox 输入队列，请求 16 kHz 单声道 16 位，由系统转换采样率。分帧逻辑有单元测试；真实录音还没跑过，因为第一次打开会弹麦克风授权窗。
+- `voice/macos`：代理（socket、同用户检查、核心子进程、会话、视图）、`Info.plist`。用脚本化的假核心测过整条 socket 路径：按住、松开、方向键、数字换词、回车上屏、无会话时放行。
+
+下一步：
+1. `src/lua.rs`：macOS 下的 `luaopen_rime_mixed_voice` 改为连接 socket，提供“发一行、收一个视图”的函数，超时（约 3 秒）后放行按键。
+2. `lua/mixed_voice.lua`：在 macOS 上改用这个函数，右 Option 按下和松开时询问代理，有视图时把其他键先交给代理，收到 `pass` 才放行；输入上下文结束时发 `focus`。按键名对应 `voice/macos/src/agent.rs` 的 `key`。
+3. 打包：`macos/voice.sh` 组装 `行云语音.app`（代理、核心、`Info.plist`、ad-hoc 签名）和 `~/Library/LaunchAgents` 的 plist。首次真机试用时才会弹一次麦克风授权窗。
+4. 真机验证：在 TextEdit 里按住右 Option 说话，记录真实的松键延迟、失焦作废和右 Option 输入特殊字符时的影响。
+
+## 三端统一配色：Gruvbox Light
+
+Windows 小狼毫、Linux Fcitx5（gruvbox-light 主题）和 macOS 鼠须管的候选框都用 Gruvbox Light：米黄底 `#FBF1C7`、深灰字 `#3C3836`、浅棕边框 `#D5C4A1`、灰色编号和注释 `#665C54`、高亮项为橙红 `#AF3A03` 底配米黄字，深色模式也用同一套。个人配置由 rime-sync 同步，不进本仓库。鼠须管的设置在 `~/Library/Rime/squirrel.custom.yaml`，注意 Rime 的颜色写成 `0xBBGGRR`：
+
+```yaml
+patch:
+  style/color_scheme: gruvbox_light
+  style/color_scheme_dark: gruvbox_light
+  style/candidate_list_layout: linear
+  preset_color_schemes/gruvbox_light:
+    name: "Gruvbox Light"
+    back_color: 0xC7F1FB                    # #FBF1C7
+    border_color: 0xA1C4D5                  # #D5C4A1
+    text_color: 0x36383C                    # #3C3836
+    candidate_text_color: 0x36383C
+    label_color: 0x545C66                   # #665C54
+    comment_text_color: 0x545C66
+    hilited_text_color: 0x033AAF            # #AF3A03
+    hilited_back_color: 0xC7F1FB
+    hilited_candidate_text_color: 0xC7F1FB
+    hilited_candidate_label_color: 0xC7F1FB
+    hilited_candidate_back_color: 0x033AAF  # #AF3A03
+    hilited_comment_text_color: 0xC7F1FB
+```
+
+语音的预编辑和候选都画在鼠须管自己的候选框里，因此自动沿用这套配色；第二阶段的预览窗也按这几种颜色画。
 
 ## 按键习惯：Shift 切中英，Caps Lock 打大写
 
@@ -127,7 +206,7 @@ macOS 自己也会拦截 Caps Lock：系统设置 → 键盘 → 文字输入 �
 
 ## 本机开发环境
 
-`brew install rustup uv shellcheck pulseaudio pkgconf`，然后 `rustup default stable` 和 `rustup target add x86_64-apple-darwin`。`pulseaudio` 和 `pkgconf` 只用于在 macOS 上编译和测试语音核心（`tools/check.sh` 的 Voice core 一步）：缺少 `pkgconf` 时，libpulse 的构建脚本会退回 GNU 链接器才认识的 `-l:` 写法，Apple 链接器会报错。
+`brew install rustup uv shellcheck`，然后 `rustup default stable` 和 `rustup target add x86_64-apple-darwin`。语音核心在 macOS 上用系统的 AudioToolbox 录音，不需要 PulseAudio。
 
 隔离引擎回归：
 

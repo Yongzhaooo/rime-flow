@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The checks to run before a commit; CI runs the same script. Needs Rust, uv and, on Linux, libpulse
-# (on macOS: brew install pulseaudio pkgconf).
+# The checks to run before a commit; CI runs the same script. Needs Rust, uv and, on Linux, libpulse.
 # Typing in a real engine is covered by eval/check_commit.py, which CI runs with Weasel on Windows.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -32,6 +31,12 @@ step 'Voice bridge for Android'
 (cd voice/android && cargo fmt --check &&
   cargo clippy --locked --all-targets --target-dir ../core/target -- -D warnings &&
   cargo test --locked --target-dir ../core/target)
+
+# It runs the Windows frontend's session logic; getpeereid makes it macOS only.
+if [[ $(uname -s) == Darwin ]]; then
+  step 'Voice agent for macOS'
+  (cd voice/macos && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+fi
 
 # Its Windows-only code is unused elsewhere, so clippy would only report that.
 step 'Voice frontend for Windows'

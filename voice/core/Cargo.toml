@@ -19,6 +19,9 @@ wasapi = "0.13"
 base64 = "0.22"
 ring = "0.17"
 zeroize = "1"
+
+# macOS records through AudioToolbox instead (src/mic.rs).
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))'.dependencies]
 libpulse-binding = "2"
 libpulse-simple-binding = "2"
 

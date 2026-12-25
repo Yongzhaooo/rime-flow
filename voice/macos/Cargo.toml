@@ -1,0 +1,10 @@
+[package]
+name = "rime-flow-voice-macos"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "macOS voice agent: runs the speech core and answers Squirrel's Rime plugin over a local socket."
+
+# Standard library only. Kept apart from the plugin's and the core's workspaces.
+[workspace]

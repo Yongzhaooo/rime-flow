@@ -3,3 +3,4 @@
 /windows/target/
 *.so
 .prefix
+/macos/target/

@@ -1,5 +1,5 @@
 //! The microphone as 16 kHz mono frames. Open only while a session records: dropping it closes
-//! the device. PulseAudio on Linux, WASAPI in shared mode on Windows.
+//! the device. PulseAudio on Linux, an AudioToolbox queue on macOS, WASAPI in shared mode on Windows.
 use crate::tail::FRAME;
 
 fn to_f32(bytes: &[u8], frame: &mut [f32; FRAME]) {
@@ -8,10 +8,10 @@ fn to_f32(bytes: &[u8], frame: &mut [f32; FRAME]) {
     }
 }
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
 pub struct Mic(libpulse_simple_binding::Simple);
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
 impl Mic {
     pub fn open() -> Result<Self, String> {
         use libpulse_binding::{def::BufferAttr, sample, stream::Direction};
@@ -186,5 +186,220 @@ impl Drop for Mic {
         if prepared.client.stop_stream().is_ok() && prepared.client.reset_stream().is_ok() {
             *PREPARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(prepared);
         }
+    }
+}
+
+/// Byte chunks of whatever size the device delivers, regrouped into whole frames.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+struct Frames(Vec<u8>);
+
+#[cfg(any(target_os = "macos", test))]
+impl Frames {
+    fn push(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn take(&mut self, frame: &mut [f32; FRAME]) -> bool {
+        if self.0.len() < FRAME * 2 {
+            return false;
+        }
+        to_f32(&self.0[..FRAME * 2], frame);
+        self.0.drain(..FRAME * 2);
+        true
+    }
+}
+
+/// An AudioToolbox input queue that asks for 16 kHz mono 16-bit samples, so that the system
+/// converts from the device's own format. Its callback runs on the queue's own thread and only
+/// copies the bytes out. Opening it is what asks the user for microphone access: only a process
+/// whose app bundle declares `NSMicrophoneUsageDescription` may do that.
+#[cfg(target_os = "macos")]
+mod queue {
+    use std::ffi::c_void;
+    use std::sync::mpsc::Sender;
+
+    #[repr(C)]
+    pub struct Format {
+        pub sample_rate: f64,
+        pub format_id: u32,
+        pub format_flags: u32,
+        pub bytes_per_packet: u32,
+        pub frames_per_packet: u32,
+        pub bytes_per_frame: u32,
+        pub channels_per_frame: u32,
+        pub bits_per_channel: u32,
+        pub reserved: u32,
+    }
+
+    #[repr(C)]
+    pub struct Buffer {
+        pub capacity: u32,
+        pub data: *mut c_void,
+        pub size: u32,
+        pub user: *mut c_void,
+        pub description_capacity: u32,
+        pub descriptions: *mut c_void,
+        pub description_count: u32,
+    }
+
+    pub type Queue = *mut c_void;
+    pub type Callback =
+        extern "C" fn(*mut c_void, Queue, *mut Buffer, *const c_void, u32, *const c_void);
+
+    #[link(name = "AudioToolbox", kind = "framework")]
+    extern "C" {
+        pub fn AudioQueueNewInput(
+            format: *const Format,
+            callback: Callback,
+            user: *mut c_void,
+            run_loop: *const c_void,
+            mode: *const c_void,
+            flags: u32,
+            queue: *mut Queue,
+        ) -> i32;
+        pub fn AudioQueueAllocateBuffer(queue: Queue, size: u32, buffer: *mut *mut Buffer) -> i32;
+        pub fn AudioQueueEnqueueBuffer(
+            queue: Queue,
+            buffer: *mut Buffer,
+            n: u32,
+            d: *const c_void,
+        ) -> i32;
+        pub fn AudioQueueStart(queue: Queue, at: *const c_void) -> i32;
+        pub fn AudioQueueDispose(queue: Queue, immediate: u8) -> i32;
+    }
+
+    pub const LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
+    pub const SIGNED_PACKED: u32 = 0x4 | 0x8;
+
+    pub extern "C" fn delivered(
+        user: *mut c_void,
+        queue: Queue,
+        buffer: *mut Buffer,
+        _start: *const c_void,
+        _packets: u32,
+        _descriptions: *const c_void,
+    ) {
+        // SAFETY: `user` is the sender Mic owns until the queue is disposed, and the queue hands
+        // over a buffer it allocated, filled with `size` bytes.
+        unsafe {
+            let sender = &*user.cast::<Sender<Vec<u8>>>();
+            let bytes =
+                std::slice::from_raw_parts((*buffer).data.cast::<u8>(), (*buffer).size as usize);
+            if sender.send(bytes.to_vec()).is_ok() {
+                AudioQueueEnqueueBuffer(queue, buffer, 0, std::ptr::null());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub struct Mic {
+    queue: queue::Queue,
+    sender: *mut std::sync::mpsc::Sender<Vec<u8>>,
+    chunks: std::sync::mpsc::Receiver<Vec<u8>>,
+    frames: Frames,
+}
+
+#[cfg(target_os = "macos")]
+impl Mic {
+    pub fn open() -> Result<Self, String> {
+        use queue::*;
+        let format = Format {
+            sample_rate: 16_000.0,
+            format_id: LINEAR_PCM,
+            format_flags: SIGNED_PACKED,
+            bytes_per_packet: 2,
+            frames_per_packet: 1,
+            bytes_per_frame: 2,
+            channels_per_frame: 1,
+            bits_per_channel: 16,
+            reserved: 0,
+        };
+        let (tx, chunks) = std::sync::mpsc::channel();
+        let sender = Box::into_raw(Box::new(tx));
+        let mut mic = Self {
+            queue: std::ptr::null_mut(),
+            sender,
+            chunks,
+            frames: Frames::default(),
+        };
+        let fail = |what: &str, status: i32| format!("{what} failed ({status})");
+        // SAFETY: the format and sender outlive the queue, which Drop disposes first.
+        unsafe {
+            let status = AudioQueueNewInput(
+                &format,
+                delivered,
+                sender.cast(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                &mut mic.queue,
+            );
+            if status != 0 {
+                return Err(fail("opening the microphone", status));
+            }
+            // Three 20 ms buffers keep the queue fed without adding latency.
+            for _ in 0..3 {
+                let mut buffer = std::ptr::null_mut();
+                let status = AudioQueueAllocateBuffer(mic.queue, (FRAME * 2) as u32, &mut buffer);
+                if status != 0 {
+                    return Err(fail("allocating audio buffers", status));
+                }
+                AudioQueueEnqueueBuffer(mic.queue, buffer, 0, std::ptr::null());
+            }
+            let status = AudioQueueStart(mic.queue, std::ptr::null());
+            if status != 0 {
+                return Err(fail("starting the microphone", status));
+            }
+        }
+        Ok(mic)
+    }
+
+    pub fn read(&mut self, frame: &mut [f32; FRAME]) -> Result<(), String> {
+        while !self.frames.take(frame) {
+            let chunk = self
+                .chunks
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(|_| "the microphone stopped delivering audio".to_string())?;
+            self.frames.push(&chunk);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Mic {
+    fn drop(&mut self) {
+        // SAFETY: disposing immediately stops callbacks before the sender is freed.
+        unsafe {
+            if !self.queue.is_null() {
+                queue::AudioQueueDispose(self.queue, 1);
+            }
+            drop(Box::from_raw(self.sender));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uneven_chunks_become_whole_frames() {
+        let mut frames = Frames::default();
+        let mut frame = [0f32; FRAME];
+        let sample = (-16384i16).to_le_bytes();
+        let bytes: Vec<u8> = sample.iter().copied().cycle().take(FRAME * 3).collect();
+        frames.push(&bytes[..100]);
+        assert!(!frames.take(&mut frame));
+        frames.push(&bytes[100..]);
+        assert!(frames.take(&mut frame));
+        assert!(frame.iter().all(|&s| s == -0.5));
+        assert!(
+            !frames.take(&mut frame),
+            "half a frame is kept for the next chunk"
+        );
+        assert_eq!(frames.0.len(), FRAME);
     }
 }
