@@ -21,6 +21,8 @@ local function load(env)
         paths = {
             root .. '/rime_mixed_input.dll',
             root .. '/librime_mixed_input.so',
+            -- Squirrel on macOS (Lua 5.4 inside its librime-lua plugin).
+            root .. '/librime_mixed_input.dylib',
             'librime_mixed_input.so',
         }
         -- fcitx5-android lists each plugin APK's native library directory here.

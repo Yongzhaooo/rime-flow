@@ -4,7 +4,14 @@ fn main() {
         println!("cargo:rustc-link-search=native={path}");
         println!("cargo:rustc-link-lib=static=lua54");
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+    let os = std::env::var("CARGO_CFG_TARGET_OS");
+    // Only the stub's install name is recorded; Squirrel's own librime-lua.dylib serves it.
+    if os.as_deref() == Ok("macos") && std::env::var_os("CARGO_FEATURE_SQUIRREL").is_some() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("macos/link");
+        println!("cargo:rerun-if-changed={}", dir.join("librime-lua.tbd").display());
+        println!("cargo:rustc-link-search=native={}", dir.display());
+    }
+    if os.as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
     }
 }

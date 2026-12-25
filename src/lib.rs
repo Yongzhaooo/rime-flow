@@ -9,7 +9,7 @@ use std::{fs, io, path::Path};
         windows,
         target_os = "android",
         target_os = "ios",
-        all(target_os = "macos", feature = "static-host"),
+        all(target_os = "macos", any(feature = "static-host", feature = "squirrel")),
         all(target_os = "linux", feature = "lua55")
     )
 ))]

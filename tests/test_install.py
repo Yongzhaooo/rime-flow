@@ -149,5 +149,33 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(path.read_bytes().decode(), BUSY + '  menu/page_size: 9\n')
 
 
+class SquirrelTest(unittest.TestCase):
+    """The macOS checks, without Squirrel and without writing any extended attribute."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lib = Path(tmp.name) / 'librime_mixed_input.dylib'
+
+    def test_library_must_export_the_module_and_link_squirrel_lua(self):
+        self.lib.write_bytes(b'\0_luaopen_rime_mixed_split\0@rpath/librime-lua.dylib\0')
+        self.assertIsNone(tool.squirrel_library_error(self.lib))
+        self.lib.write_bytes(b'\0_luaopen_rime_mixed_split\0')
+        self.assertIn("Squirrel's Lua", tool.squirrel_library_error(self.lib))
+        self.lib.write_bytes(b'@rpath/librime-lua.dylib')
+        self.assertIn('luaopen_rime_mixed_split', tool.squirrel_library_error(self.lib))
+        self.assertIsNotNone(tool.squirrel_library_error(self.lib.with_name('missing.dylib')))
+
+    def test_only_a_present_download_flag_is_cleared(self):
+        listed = mock.Mock(stdout='com.apple.provenance\ncom.apple.quarantine\n')
+        with mock.patch.object(tool.subprocess, 'run', side_effect=[listed, mock.Mock()]) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            tool.unquarantine(self.lib)
+        self.assertEqual(run.call_args_list[1].args[0], ['xattr', '-d', 'com.apple.quarantine', str(self.lib)])
+        with mock.patch.object(tool.subprocess, 'run', return_value=mock.Mock(stdout='com.apple.provenance\n')) as run:
+            tool.unquarantine(self.lib)
+        self.assertEqual(run.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

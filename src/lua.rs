@@ -10,6 +10,10 @@ mod windows_dpapi;
 type State = *mut c_void;
 #[cfg_attr(windows, link(name = "rime", kind = "raw-dylib"))]
 #[cfg_attr(target_os = "linux", link(name = "lua5.5"))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "squirrel"),
+    link(name = "rime-lua", kind = "dylib")
+)]
 extern "C" {
     fn lua_tolstring(l: State, index: c_int, len: *mut usize) -> *const u8;
     fn lua_pushlstring(l: State, s: *const u8, len: usize) -> *const u8;

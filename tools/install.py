@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -24,7 +25,11 @@ else:
     from build_pack import NAME, build
 
 PROJECT = Path(__file__).resolve().parents[1]
-NATIVE = 'librime_mixed_input.so' if sys.platform == 'linux' else 'rime_mixed_input.dll'
+NATIVE = {'linux': 'librime_mixed_input.so', 'darwin': 'librime_mixed_input.dylib'}.get(
+    sys.platform, 'rime_mixed_input.dll')
+# Squirrel's librime-lua plugin, which provides Lua to a library built with --features squirrel.
+SQUIRREL_LUA = b'@rpath/librime-lua.dylib'
+QUARANTINE = 'com.apple.quarantine'
 CUSTOM = 'wanxiang.custom.yaml'
 BEGIN, END = '  # >>> rime-mixed-input\n', '  # <<< rime-mixed-input\n'
 KEYS = 'key_binder/bindings/+'
@@ -272,6 +277,8 @@ def install(user, terms=None):
                 with tempfile.TemporaryDirectory(dir=(user / name).parent) as tmp:
                     staged = Path(tmp) / source.name
                     shutil.copyfile(source, staged)
+                    if sys.platform == 'darwin' and name == f'mixed-input/{NATIVE}':
+                        unquarantine(staged)
                     os.replace(staged, user / name)
             except PermissionError:
                 raise SystemExit(f'Cannot replace {name}. Check permissions and stop the input method first.') from None
@@ -344,6 +351,34 @@ def uninstall(user):
     return 0
 
 
+def unquarantine(path):
+    """Clear the download flag a copy inherits, which would make dyld refuse the library.
+
+    macOS refuses to load a quarantined library that is not notarized, and shutil.copyfile
+    carries the flag over from a downloaded package. Running install is the user's consent.
+    """
+    try:
+        flags = subprocess.run(['xattr', str(path)], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return
+    if QUARANTINE in flags.split():
+        subprocess.run(['xattr', '-d', QUARANTINE, str(path)], check=True)
+        print(f'Cleared the download flag on {path.name}.')
+
+
+def squirrel_library_error(path):
+    """Why `path` cannot be Squirrel's plugin library, or None."""
+    try:
+        data = path.read_bytes()
+    except OSError as err:
+        return str(err)
+    if b'_luaopen_rime_mixed_split' not in data:
+        return f'{path} does not export luaopen_rime_mixed_split'
+    if SQUIRREL_LUA not in data:
+        return f'{path} is not linked to Squirrel\'s Lua'
+    return None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('action', choices=('install', 'uninstall', 'check'))
@@ -357,6 +392,11 @@ def main():
                 ctypes.CDLL(str(PROJECT / 'target/release' / NATIVE)).luaopen_rime_mixed_split
             except (OSError, AttributeError) as err:
                 p.error(f'{err}; build with cargo build --locked --release --features lua55')
+        elif sys.platform == 'darwin':
+            # Its Lua symbols resolve only inside Squirrel, so it cannot be loaded here to check.
+            error = squirrel_library_error(PROJECT / 'target/release' / NATIVE)
+            if error:
+                p.error(f'{error}; build with cargo build --locked --release --lib --features squirrel')
         install(args.user, args.terms)
     else:
         sys.exit((check if args.action == 'check' else uninstall)(args.user))

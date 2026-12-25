@@ -96,7 +96,8 @@ local function load()
     if _VERSION == 'Lua 5.5' then
         paths = { own .. '/librime_mixed_input.so' }
     else
-        paths = { own .. '/rime_mixed_input.dll', own .. '/librime_mixed_input.so', 'librime_mixed_input.so' }
+        paths = { own .. '/rime_mixed_input.dll', own .. '/librime_mixed_input.so',
+                  own .. '/librime_mixed_input.dylib', 'librime_mixed_input.so' }
     end
     for _, path in ipairs(paths) do
         local open = package.loadlib(path, 'luaopen_rime_mixed_rank')

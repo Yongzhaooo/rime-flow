@@ -1,0 +1,17 @@
+--- !tapi-tbd
+# Link-time description of Squirrel's Contents/Frameworks/rime-plugins/librime-lua.dylib.
+# Squirrel builds Lua 5.4 into that plugin and exports its C API. Linking against this stub
+# records the install name `@rpath/librime-lua.dylib`; when Squirrel's librime has already
+# loaded the plugin, dyld binds to that same image, so the module shares Squirrel's Lua.
+# List every Lua function src/lua.rs declares. Squirrel 1.1.2 (librime 1.16.0, Lua 5.4.6)
+# and the 2026-12-22 nightly (librime 1.19.0, Lua 5.4.9) both export them.
+tbd-version:     4
+targets:         [ arm64-macos, x86_64-macos ]
+install-name:    '@rpath/librime-lua.dylib'
+current-version: 0
+compatibility-version: 0
+exports:
+  - targets:     [ arm64-macos, x86_64-macos ]
+    symbols:     [ _luaL_newmetatable, _luaL_testudata, _lua_newuserdatauv, _lua_pushcclosure,
+                   _lua_pushlstring, _lua_setfield, _lua_setmetatable, _lua_tolstring ]
+...

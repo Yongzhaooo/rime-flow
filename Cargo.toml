@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 lua55 = []
 # macOS test host that links this library and Lua statically, the way the iOS app does.
 static-host = []
+# Squirrel on macOS: link the Lua API to the librime-lua plugin Squirrel already loaded.
+squirrel = []
 
 [dependencies]
 ime-core = { git = "https://github.com/hellomyworkid-tech/rust-ai-pinyin-ime.git", rev = "11a8493f30812a12e2ea3d04f2449e0e2009f16f" }
