@@ -12,7 +12,8 @@ fi
 
 step 'Workflows and shell scripts'
 uv run -q --no-project --with actionlint-py==1.7.7.23 --with shellcheck-py==0.10.0.1 bash -c \
-  'actionlint && shellcheck -x -P android/fcitx5 android/fcitx5/*.sh android/fcitx5/test/*.sh windows/*.sh tools/*.sh'
+  'actionlint && shellcheck -x -P android/fcitx5 -P android \
+    android/*.sh android/fcitx5/*.sh android/fcitx5/test/*.sh eval/*.sh tools/*.sh voice/*.sh windows/*.sh'
 
 step 'Plugin'
 cargo fmt --check
