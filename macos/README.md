@@ -109,7 +109,7 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 
 触发键是 Rime 的 `Alt_R`，也就是系统眼里的右 Option（`kVK_RightOption`）。鼠须管在 `flagsChanged` 里把 Shift、Control、Option、Command 的按下和松开都交给 Rime：右 Option 是 `Alt_R`，右 Command 是 `Super_R`（[`SquirrelInputController.swift`](https://github.com/rime/squirrel/blob/master/sources/SquirrelInputController.swift)、`MacOSKeyCodes.swift`），所以两个键单独按下都能被 Lua 看到。这里只接管 `Alt_R`，`Super_R` 留给应用的快捷键。
 
-键位对调发生在 HID 层，早于鼠须管。在“系统设置 → 键盘 → 键盘快捷键 → 修饰键”里把 Option 和 Command 对调后，`defaults -currentHost read -g` 里的 `com.apple.keyboard.modifiermapping.*` 会出现 `30064771303 → 30064771302`（右 Command 0xE7 → 右 Option 0xE6）。这时按住**物理右 Command** 就会触发语音，物理右 Option 则变成 Command。这个设置按键盘分别保存，换外接键盘要单独看。
+键位对调发生在 HID 层，早于鼠须管。在“系统设置 → 键盘 → 键盘快捷键 → 修饰键”里把 Option 和 Command 对调后，`defaults -currentHost read -g` 里的 `com.apple.keyboard.modifiermapping.*` 会出现 `30064771303 → 30064771302`（右 Command 0xE7 → 右 Option 0xE6）。这时按住**物理右 Command** 就会触发语音，物理右 Option 则变成 Command。这个设置按键盘分别保存，换外接键盘要单独看。`macos/voice.sh install` 结束时运行 `macos/trigger_key.py` 读这份设置，右 Option 被改过时直接说明该按哪个物理键，没改过则不提示。
 
 
 ```
