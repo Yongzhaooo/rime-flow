@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Add the plugin to a Squirrel user directory, or take it out again, then reload Squirrel.
+# Add the plugin to a Squirrel user directory, or take it out again, then restart Squirrel.
 #
 #   macos/install.sh install   [Rime user directory] [--terms terms.tsv]
 #   macos/install.sh uninstall [Rime user directory]
 #
 # The directory defaults to ~/Library/Rime, Squirrel's own. Back it up first. Build the
 # library with macos/build.sh and the word lists with tools/bootstrap.py beforehand.
-# SQUIRREL_APP points at another Squirrel.app; SQUIRREL_RELOAD=0 skips the reload.
+# SQUIRREL_APP points at another Squirrel.app; SQUIRREL_RELOAD=0 skips the restart.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -45,6 +45,8 @@ else
 fi
 
 if [[ ${SQUIRREL_RELOAD:-1} == 1 ]]; then
-  "$app/Contents/MacOS/Squirrel" --reload
-  echo 'Asked Squirrel to redeploy.'
+  # librime-lua keeps one Lua state per process and `require` caches modules, so a redeploy
+  # would leave the old Lua files running. macOS starts the input method again at once.
+  "$app/Contents/MacOS/Squirrel" --quit
+  echo 'Restarted Squirrel; it redeploys on start.'
 fi

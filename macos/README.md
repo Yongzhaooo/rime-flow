@@ -85,7 +85,7 @@ Rust 核心、Lua 脚本、词表格式、`install.py` 的清单与回滚逻辑�
 | `lua/mixed_split.lua`、`lua/mixed_rank.lua` | 在 Lua 5.4 的候选路径中加入 `librime_mixed_input.dylib` |
 | `tools/install.py` | macOS 上安装 `librime_mixed_input.dylib`，安装前检查它导出 `luaopen_rime_mixed_split` 并链接了 `@rpath/librime-lua.dylib`；复制后只清除这个库的下载隔离标记 |
 | `macos/build.sh` | 编 arm64 + x86_64 合成 universal 库，去掉构建机路径，检查依赖项 |
-| `macos/install.sh` | 包装 `tools/install.py install/uninstall`，默认目录 `~/Library/Rime`，检查鼠须管和 librime 版本，结束后 `Squirrel --reload` |
+| `macos/install.sh` | 包装 `tools/install.py install/uninstall`，默认目录 `~/Library/Rime`，检查鼠须管和 librime 版本，结束后 `Squirrel --quit` 让系统重启鼠须管：librime-lua 一个进程只有一个 Lua 环境，`require` 过的模块不随重新部署更新 |
 | `tools/check.sh` | 检查 `macos/*.sh`；在 macOS 上另跑一次 `--features squirrel` 的 clippy |
 
 `squirrel` 默认关闭，所以 macOS 上不加 feature 的 `cargo build` 和 `cargo test` 行为不变。它和 `static-host`（iOS 的 Mac 宿主）不要同时开启。
