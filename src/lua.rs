@@ -102,17 +102,7 @@ fn voice_view() -> Option<String> {
     }
     let bytes = windows_dpapi::unprotect(&blob, b"rime-flow-voice/view/v1").ok()?;
     let text = String::from_utf8(bytes).ok()?;
-    let mut lines = text
-        .strip_prefix("rime-flow-voice 1\n")?
-        .strip_suffix("\nend\n")?
-        .split('\n');
-    lines.next()?.parse::<u64>().ok()?;
-    if !matches!(lines.next()?, "show" | "commit" | "clear") {
-        return None;
-    }
-    lines.next()?.parse::<i32>().ok()?;
-    lines.next()?;
-    Some(text)
+    view_is_valid(&text).then_some(text)
 }
 
 #[cfg(windows)]
@@ -124,6 +114,123 @@ unsafe extern "C" fn luaopen_rime_mixed_voice(l: State) -> c_int {
     } else {
         0
     }
+}
+
+/// macOS: the voice agent (voice/macos) answers on a socket of the current user. Lua gets a
+/// function that sends one request line and returns the answer, or nothing when the agent is not
+/// there or misbehaves; then the key goes to the application as usual.
+#[cfg(target_os = "macos")]
+mod voice_agent {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// Longer than the agent's own wait for a sentence after release.
+    const TIMEOUT: Duration = Duration::from_secs(4);
+    const MAX_ANSWER: usize = 64 * 1024;
+    static STREAM: Mutex<Option<BufReader<UnixStream>>> = Mutex::new(None);
+
+    extern "C" {
+        fn getuid() -> u32;
+    }
+
+    fn connect() -> Option<BufReader<UnixStream>> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let path = home.join("Library/Application Support/rime-flow/voice/agent.sock");
+        // Talk only to a socket the user owns in a directory nobody else can enter.
+        let dir = std::fs::metadata(path.parent()?).ok()?;
+        // SAFETY: getuid cannot fail.
+        let uid = unsafe { getuid() };
+        if dir.uid() != uid
+            || dir.mode() & 0o077 != 0
+            || std::fs::metadata(&path).ok()?.uid() != uid
+        {
+            return None;
+        }
+        let stream = UnixStream::connect(path).ok()?;
+        stream.set_read_timeout(Some(TIMEOUT)).ok()?;
+        stream.set_write_timeout(Some(TIMEOUT)).ok()?;
+        Some(BufReader::new(stream))
+    }
+
+    fn exchange(stream: &mut BufReader<UnixStream>, request: &str) -> Option<String> {
+        stream
+            .get_mut()
+            .write_all(format!("{request}\n").as_bytes())
+            .ok()?;
+        let mut answer = String::new();
+        loop {
+            let before = answer.len();
+            if stream.read_line(&mut answer).ok()? == 0 || answer.len() > MAX_ANSWER {
+                return None;
+            }
+            let line = &answer[before..];
+            if (before == 0 && line == "pass\n") || line == "end\n" {
+                break;
+            }
+        }
+        (answer == "pass\n" || super::view_is_valid(&answer)).then_some(answer)
+    }
+
+    pub fn ask(request: &str) -> Option<String> {
+        if request.len() > 256 || request.contains('\n') {
+            return None;
+        }
+        let mut slot = STREAM.lock().unwrap_or_else(|e| e.into_inner());
+        // One reconnect: the agent may have restarted since the last key.
+        for _ in 0..2 {
+            if slot.is_none() {
+                *slot = connect();
+            }
+            let stream = slot.as_mut()?;
+            if let Some(answer) = exchange(stream, request) {
+                return Some(answer);
+            }
+            *slot = None;
+        }
+        None
+    }
+}
+
+/// `rime-flow-voice 1`, id, show|commit|clear, cursor, preedit, candidates..., `end`.
+#[cfg(any(windows, target_os = "macos"))]
+fn view_is_valid(text: &str) -> bool {
+    let check = || {
+        let mut lines = text
+            .strip_prefix("rime-flow-voice 1\n")?
+            .strip_suffix("\nend\n")?
+            .split('\n');
+        lines.next()?.parse::<u64>().ok()?;
+        if !matches!(lines.next()?, "show" | "commit" | "clear") {
+            return None;
+        }
+        lines.next()?.parse::<i32>().ok()?;
+        lines.next()?;
+        Some(())
+    };
+    check().is_some()
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn voice_ask(l: State) -> c_int {
+    let answer = std::panic::catch_unwind(|| voice_agent::ask(&arg(l, 1)?));
+    if let Ok(Some(answer)) = answer {
+        lua_pushlstring(l, answer.as_ptr(), answer.len());
+        1
+    } else {
+        0
+    }
+}
+
+/// On macOS the module is the function that asks the agent.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+unsafe extern "C" fn luaopen_rime_mixed_voice(l: State) -> c_int {
+    lua_pushcclosure(l, voice_ask, 0);
+    1
 }
 
 // Route B prototype: one Segmenter per VM, owned by the closure's upvalue like `Mixed`.

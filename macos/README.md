@@ -153,13 +153,17 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 
 已完成（`feat/macos`）：
 - `voice/core/src/mic.rs`：AudioToolbox 输入队列，请求 16 kHz 单声道 16 位，由系统转换采样率。分帧逻辑有单元测试；真实录音还没跑过，因为第一次打开会弹麦克风授权窗。
-- `voice/macos`：代理（socket、同用户检查、核心子进程、会话、视图）、`Info.plist`。用脚本化的假核心测过整条 socket 路径：按住、松开、方向键、数字换词、回车上屏、无会话时放行。
+- `voice/macos`：代理（socket、同用户检查、核心子进程、会话、视图）和 `Info.plist`。
+- `src/lua.rs`：macOS 下 `luaopen_rime_mixed_voice` 返回一个“发一行、收一个视图”的函数。只连属于当前用户、目录权限 0700 的 socket，校验回答格式，4 秒超时，代理重启后自动重连一次，失败就放行按键。
+- `lua/mixed_voice.lua`：macOS 分支。右 Option 按下和松开问代理，有视图时编辑键先交给代理，回答 `pass` 就放行并收起；输入上下文被清掉（失焦）时发 `focus`。视图放在一个零长度的段里，输入保持为空：鼠须管失焦时会把原始输入直接上屏，这样语音不会被误投。正在打拼音、或右 Option 与 Ctrl/Shift/Cmd 同按时不接管；代理没在运行时右 Option 照常工作。
+- `macos/voice.sh`：`build` 组装 `Rime Flow Voice.app`（代理、核心、`Info.plist`，ad-hoc 签名，`codesign --verify` 通过），`install` 复制到 `~/Applications` 并按 `macos/voice.plist` 写入 LaunchAgent，`uninstall` 停止并删除。核心只有 arm64，所以这个 App 暂时只支持 Apple 芯片。
 
-下一步：
-1. `src/lua.rs`：macOS 下的 `luaopen_rime_mixed_voice` 改为连接 socket，提供“发一行、收一个视图”的函数，超时（约 3 秒）后放行按键。
-2. `lua/mixed_voice.lua`：在 macOS 上改用这个函数，右 Option 按下和松开时询问代理，有视图时把其他键先交给代理，收到 `pass` 才放行；输入上下文结束时发 `focus`。按键名对应 `voice/macos/src/agent.rs` 的 `key`。
-3. 打包：`macos/voice.sh` 组装 `行云语音.app`（代理、核心、`Info.plist`、ad-hoc 签名）和 `~/Library/LaunchAgents` 的 plist。首次真机试用时才会弹一次麦克风授权窗。
-4. 真机验证：在 TextEdit 里按住右 Option 说话，记录真实的松键延迟、失焦作废和右 Option 输入特殊字符时的影响。
+隔离验证（不开麦克风、不碰日用目录、不装 LaunchAgent）：
+- `eval/voice_rime_macos.py` 用鼠须管自带的 librime 和 Lua、构建出的插件和真实代理，只把语音核心换成脚本。1.1.2（librime 1.16.0）和 nightly（1.19.0）各 13 项全过：按住显示“正在听…”、松开出整句、Shift 不切中英、方向键选词、数字换词、回车只上屏一次、核心依次收到 start/stop/accept、模拟鼠须管失焦（取原始输入再清空）不上屏且通知拒绝、继续打字作废并照常输入、拼音输入中不接管右 Option、代理退出后右 Option 交还应用。
+- `macos/voice.sh install` 和 `uninstall` 在临时 HOME 下用假的 `launchctl` 跑通，LaunchAgent 参数在路径含空格、`&`、`<` 时正确。
+- 代理单元测试 4 项，加上共用的 session/rime 测试共 21 项通过。
+
+下一步是真机试用：`voice/fetch_model.sh` 已下载模型，运行 `macos/voice.sh install`，然后在 TextEdit 里切到鼠须管，按住右 Option 说话。第一次录音时系统会询问麦克风权限。要验证的是真实松键延迟、长按期间的界面、失焦作废，以及右 Option 被接管后对输入特殊字符的影响。
 
 ## 三端统一配色：Gruvbox Light
 

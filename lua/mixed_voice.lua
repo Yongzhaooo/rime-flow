@@ -18,7 +18,8 @@
 --
 -- Any other key while a view is shown ends it and then does its normal work: the frontend let the
 -- key through because the user went on typing, and has already cancelled the session itself.
--- On a host without %LOCALAPPDATA% (Linux, Android) this does nothing.
+-- On a host without %LOCALAPPDATA% (Linux, Android) this does nothing, except on macOS, where
+-- the agent of voice/macos answers over a socket through the native library: see `mac` below.
 local M = {}
 
 local kAccepted, kNoop = 1, 2
@@ -94,8 +95,121 @@ local function show(ctx, view)
     seg.selected_index = math.max(view.cursor, 0)
 end
 
+-- macOS (Squirrel). Rime itself sees the trigger, right Option, and forwards it and the editing
+-- keys to the agent, which runs the same session as the Windows frontend and answers each key
+-- with a view. Unlike Weasel's view, the input stays empty: Squirrel commits the raw input when
+-- the text box loses focus, and speech must then be dropped, not typed. A segment of no length
+-- carries the menu, as Rime's own schema switcher does, so the host commits nothing.
+local ALT_R = 0xffea
+local NAMES = {
+    [0xff1b] = 'Escape', [0xff51] = 'Left', [0xff52] = 'Up', [0xff53] = 'Right', [0xff54] = 'Down',
+    [0xff50] = 'Home', [0xff57] = 'End', [0xff55] = 'PageUp', [0xff56] = 'PageDown',
+    [0xff08] = 'Backspace', [0xffff] = 'Delete', [0x20] = 'Space', [0xff0d] = 'Enter',
+    [0xff8d] = 'Enter',
+}
+local ask, held, quiet
+
+local function agent()
+    if ask == nil then
+        ask = false
+        if type(package.loadlib) == 'function' then
+            local path = rime_api.get_user_data_dir() .. '/mixed-input/librime_mixed_input.dylib'
+            local open = package.loadlib(path, 'luaopen_rime_mixed_voice')
+            ask = open and open() or false
+        end
+    end
+    return ask
+end
+
+function M.name(key)
+    local code = key.keycode
+    if code == ALT_R then return 'Trigger' end
+    if code >= 0x30 and code <= 0x39 then return 'Digit' .. (code - 0x30) end
+    return NAMES[code] or 'Other'
+end
+
+local function show_here(ctx, view)
+    ctx:set_property(PROPERTY, view.id)
+    if ctx.input ~= '' then
+        quiet = true
+        ctx:clear()
+        quiet = false
+    end
+    local segs = ctx.composition:toSegmentation()
+    while not segs:empty() do segs:pop_back() end
+    local seg = Segment(0, 0)
+    seg.tags = Set({ PROPERTY })
+    -- With a menu the highlighted row's preedit is drawn; without one, the prompt.
+    if #view.candidates == 0 then seg.prompt = view.preedit end
+    segs:add_segment(seg)
+    seg = segs:back()
+    seg.status = 'kGuess'
+    if #view.candidates > 0 then
+        local menu = Menu()
+        menu:add_translation(Translation(rows, view, 0))
+        seg.menu = menu
+        seg.selected_index = math.max(view.cursor, 0)
+    end
+end
+
+local function apply(ctx, env, answer)
+    local view = answer and M.parse(answer)
+    local shown = ctx:get_property(PROPERTY)
+    if not view then
+        if shown ~= '' then hide(ctx) end
+    elseif view.op == 'show' then
+        show_here(ctx, view)
+    elseif view.op == 'commit' then
+        hide(ctx)
+        if shown == view.id then env.engine:commit_text(view.preedit) end
+    elseif shown ~= '' then
+        hide(ctx)
+    end
+    return kAccepted
+end
+
+local function mac(key, env)
+    local talk = agent()
+    if not talk then return kNoop end
+    local ctx = env.engine.context
+    local shown = ctx:get_property(PROPERTY) ~= ''
+    if key.keycode == ALT_R then
+        if key:release() then
+            if not held then return kNoop end
+            held = false
+            return apply(ctx, env, talk('key\tTrigger\t0'))
+        end
+        -- Pinyin being typed keeps the key, and so does Option held with other modifiers.
+        if (ctx:is_composing() and not shown) or key:ctrl() or key:shift() or key:super() then
+            return kNoop
+        end
+        local answer = talk('key\tTrigger\t1')
+        if not answer then return kNoop end -- no agent: Option does what it always does
+        held = true
+        return apply(ctx, env, answer)
+    end
+    if not shown and not held then return kNoop end
+    -- A modifier alone is kept from Rime, as on Windows: a Shift tap would switch to ASCII.
+    if key.keycode >= 0xffe1 and key.keycode <= 0xffee then return kAccepted end
+    if key:release() then return kNoop end
+    local answer = talk('key\t' .. M.name(key) .. '\t1')
+    if answer == 'pass\n' or not answer then
+        if shown then hide(ctx) end
+        return kNoop -- the user went on typing; the agent has dropped the session
+    end
+    return apply(ctx, env, answer)
+end
+
+-- The host cleared the input context (focus moved, the app went away): tell the agent.
+local function cleared(ctx)
+    if quiet or ctx:get_property(PROPERTY) == '' or ctx:is_composing() then return end
+    ctx:set_property(PROPERTY, '')
+    held = false
+    if ask then ask('focus') end
+end
+
 function M.func(key, env)
-    if not dir then return kNoop end
+    if not dir then return mac(key, env) end
     local ctx = env.engine.context
     if key.keycode == F24 then -- with whatever modifiers the user holds at that moment
         if key:release() then return kAccepted end
@@ -127,8 +241,16 @@ end
 -- Runs ahead of `processor`, the one this is chained in front of.
 function M.wrap(processor)
     return {
-        init = processor.init,
-        fini = processor.fini,
+        init = function(env)
+            if processor.init then processor.init(env) end
+            if not dir and agent() then
+                env.voice_update = env.engine.context.update_notifier:connect(cleared)
+            end
+        end,
+        fini = function(env)
+            if env.voice_update then env.voice_update:disconnect() end
+            if processor.fini then processor.fini(env) end
+        end,
         func = function(key, env)
             local result = M.func(key, env)
             if result ~= kNoop then return result end

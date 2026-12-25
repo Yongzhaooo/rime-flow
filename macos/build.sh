@@ -27,7 +27,7 @@ for target in "${targets[@]}"; do
     exit 1
   fi
 done
-if strings "$out" | grep -q -- "$HOME"; then
+if grep -q -- "$HOME" < <(strings "$out"); then
   echo "$out still names $HOME" >&2
   exit 1
 fi

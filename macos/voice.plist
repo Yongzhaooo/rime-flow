@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template for ~/Library/LaunchAgents: macos/voice.sh install replaces the @...@ paths. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.yongzhaooo.rimeflow.voice</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@APP@/Contents/MacOS/rime-flow-voice-macos</string>
+    <string>--core</string>
+    <string>@APP@/Contents/MacOS/rime-flow-voice</string>
+    <string>--model</string>
+    <string>@MODEL@</string>
+    <string>--rime</string>
+    <string>@RIME@</string>
+  </array>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG@</string>
+</dict>
+</plist>
