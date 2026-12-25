@@ -109,6 +109,22 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 - `mixed_voice.lua` 的交接文件用 Windows DPAPI 加密，macOS 要改用钥匙串。这属于[数据边界](../docs/architecture.md#数据边界)的改动，需要单独验证。
 - macOS 自带听写可以先顶上，正如 iOS 版的说明。
 
+## 按键习惯：Shift 切中英，Caps Lock 打大写
+
+和 Windows、Linux 一样：左右 Shift 单击切换中英文，已经打出的字母按原样上屏；Caps Lock 打开时直接输入大写字母，同时清掉没打完的拼音，关上后回到中文。万象 18.4.0 的 `default.yaml` 已经这样设置，用户目录里的 `default.custom.yaml` 再把这几项写明，以免升级万象后行为改变：
+
+```yaml
+patch:
+  ascii_composer/good_old_caps_lock: true
+  ascii_composer/switch_key/Shift_L: commit_code
+  ascii_composer/switch_key/Shift_R: commit_code
+  ascii_composer/switch_key/Caps_Lock: clear
+```
+
+按鼠须管源码的事件顺序（Caps Lock 只发一次按下，打开时去掉锁定位）在两个版本的引擎上测过，结果符合上面的描述。另外发现 librime 1.19.0 有一处不同：`RimeClearComposition` 之后再按 Shift，会把清掉的字母一起上屏，没装插件的万象也一样，用 Esc 清除则正常；1.16.0 没有这个问题。鼠须管在输入框失焦时会调用这个接口，所以用 nightly 试用时要留意。
+
+macOS 自己也会拦截 Caps Lock：系统设置 → 键盘 → 文字输入 → 输入法“编辑…”里的“使用大写锁定键切换‘ABC’输入法”（`com.apple.HIToolbox` 的 `TISRomanSwitchState`）打开时，单击 Caps Lock 会切输入法而不是打大写。这一项要手动关掉。
+
 ## 本机开发环境
 
 `brew install rustup uv shellcheck pulseaudio pkgconf`，然后 `rustup default stable` 和 `rustup target add x86_64-apple-darwin`。`pulseaudio` 和 `pkgconf` 只用于在 macOS 上编译和测试语音核心（`tools/check.sh` 的 Voice core 一步）：缺少 `pkgconf` 时，libpulse 的构建脚本会退回 GNU 链接器才认识的 `-l:` 写法，Apple 链接器会报错。
@@ -126,6 +142,6 @@ python3 -B eval/check_commit.py --lib $A/Frameworks/librime.1.dylib --shared $A/
 
 ## 下一步
 
-1. 安装鼠须管（需要确认）：会写入 `/Library/Input Methods/Squirrel.app` 并注册输入法。推荐 nightly 或之后基于 librime 1.17+ 的正式版，否则没有整句优选。已有日用的 `~/Library/Rime` 时先整份备份。
+1. 安装鼠须管（需要确认）：会写入 `/Library/Input Methods/Squirrel.app` 并注册输入法。1.1.2 有开发者签名并已公证，但没有整句优选。2026-12-22 的 nightly 带 librime 1.19.0，但只有 ad-hoc 签名，`spctl` 的结果是 rejected，安装包也没有签名。已有日用的 `~/Library/Rime` 时先整份备份。
 2. 实机试用：`macos/install.sh install`，在文本编辑里输入 `bangwocheckyixia`，按空格应得到“帮我 check 一下”；再检查 `Ctrl+R` 改词、开关菜单和失焦提交。回滚用 `macos/install.sh uninstall`。
 3. 之后再做：免编译的发布包（插件库、Lua、词表和安装脚本，参照 Windows 的 zip），以及 GitHub Actions 的 macOS 构建与引擎检查。
