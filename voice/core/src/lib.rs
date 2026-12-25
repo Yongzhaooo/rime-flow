@@ -3,6 +3,7 @@
 mod asr;
 mod bpe;
 pub mod clean;
+pub mod enhance;
 pub mod names;
 mod revise;
 mod tail;
@@ -38,6 +39,7 @@ pub struct Session<'a> {
     utterance: Utterance<'a>,
     tail: Tail,
     lifecycle: Lifecycle,
+    split: enhance::Split,
 }
 
 impl<'a> Session<'a> {
@@ -46,6 +48,7 @@ impl<'a> Session<'a> {
             utterance: asr.start(),
             tail: Tail::default(),
             lifecycle: Lifecycle::Recording,
+            split: enhance::Split::new(enhance::Mode::DEFAULT),
         }
     }
 
@@ -56,8 +59,9 @@ impl<'a> Session<'a> {
         if samples.is_empty() {
             return Ok(None);
         }
-        self.tail.push(samples);
-        self.utterance.accept(samples);
+        let (heard, detector) = self.split.split(samples);
+        self.tail.push(&detector);
+        self.utterance.accept(&heard);
         Ok(Some(self.utterance.text()))
     }
 
@@ -71,8 +75,9 @@ impl<'a> Session<'a> {
             return Err("session has not been released");
         }
         if !samples.is_empty() {
-            self.tail.push(samples);
-            self.utterance.accept(samples);
+            let (heard, detector) = self.split.split(samples);
+            self.tail.push(&detector);
+            self.utterance.accept(&heard);
         }
         Ok(self.tail.finished())
     }

@@ -14,6 +14,7 @@ mod asr;
 mod bpe;
 mod clean;
 mod diag;
+mod enhance;
 mod keep;
 mod mic;
 mod names;
@@ -23,6 +24,7 @@ mod terms;
 mod vault;
 
 use asr::{Asr, Options};
+use enhance::{Mode, Split};
 use keep::Keeper;
 use mic::Mic;
 use revise::{Lexicon, Piece};
@@ -55,16 +57,30 @@ struct Flags {
 struct Session {
     id: u64,
     flags: Arc<Flags>,
-    audio: Receiver<Vec<f32>>,
+    audio: Receiver<Chunk>,
 }
 
-fn record(id: u64, flags: &Flags, audio: &Sender<Vec<f32>>) -> Result<(), String> {
+/// Audio for recognition and, when that was cleaned and recordings are kept, the microphone's
+/// own: a saved recording can then be replayed with any other cleanup.
+struct Chunk {
+    heard: Vec<f32>,
+    raw: Option<Vec<f32>>,
+}
+
+fn record(
+    id: u64,
+    flags: &Flags,
+    audio: &Sender<Chunk>,
+    enhance: Mode,
+    keep_raw: bool,
+) -> Result<(), String> {
     let asked = Instant::now();
     let mut source = Mic::open()?;
     let mut frame = [0f32; FRAME];
     let mut tail = Tail::default();
     let mut first = None;
     let mut frames = 0u64;
+    let mut split = Split::new(enhance);
     for n in 0..MAX_SECONDS * 50 {
         source.read(&mut frame)?;
         if flags.cancelled.load(Relaxed) {
@@ -75,9 +91,15 @@ fn record(id: u64, flags: &Flags, audio: &Sender<Vec<f32>>) -> Result<(), String
             say("recording", id, "");
         }
         frames += 1;
-        tail.push(&frame);
-        if audio.send(frame.to_vec()).is_err() || (flags.released.load(Relaxed) && tail.finished())
-        {
+        let (heard, detector) = split.split(&frame);
+        // The end of speech is found on cleaned audio, so steady noise does not hold it open.
+        tail.push(&detector);
+        let raw = (keep_raw && enhance == Mode::Denoise).then(|| frame.to_vec());
+        let chunk = Chunk {
+            heard: heard.into_owned(),
+            raw,
+        };
+        if audio.send(chunk).is_err() || (flags.released.load(Relaxed) && tail.finished()) {
             break;
         }
     }
@@ -102,16 +124,19 @@ fn recognize(asr: &Asr, session: &Session, keeper: Option<&Keeper>, lexicon: &Le
     let mut shown = String::new();
     let mut heard = Vec::new();
     let mut length = 0;
-    while let Ok(mut samples) = session.audio.recv() {
+    while let Ok(first) = session.audio.recv() {
         if cancelled() {
             return;
         }
         // Catch up in one step when audio piled up, for example while the model was loading.
-        samples.extend(session.audio.try_iter().flatten());
-        length += samples.len();
-        if keeper.is_some() {
-            heard.extend_from_slice(&samples);
+        let mut samples = Vec::new();
+        for chunk in std::iter::once(first).chain(session.audio.try_iter()) {
+            if keeper.is_some() {
+                heard.extend_from_slice(chunk.raw.as_deref().unwrap_or(&chunk.heard));
+            }
+            samples.extend(chunk.heard);
         }
+        length += samples.len();
         if utterance.accept(&samples) {
             let text = utterance.text();
             if text != shown && !cancelled() {
@@ -155,11 +180,12 @@ fn recognize(asr: &Asr, session: &Session, keeper: Option<&Keeper>, lexicon: &Le
     }
 }
 
-fn serve(model: PathBuf, options: Options, keeper: Option<Keeper>) {
+fn serve(model: PathBuf, options: Options, keeper: Option<Keeper>, enhance: Mode) {
     diag::start();
     std::thread::spawn(mic::prepare);
     let (sessions, queue) = channel::<Session>();
     let storage = keeper.map(Arc::new);
+    let keep_raw = storage.is_some();
     let offers = storage.clone();
     let lexicon = Arc::new(OnceLock::new());
     if let Some(rime) = options.rime.clone() {
@@ -225,7 +251,7 @@ fn serve(model: PathBuf, options: Options, keeper: Option<Keeper>) {
                     break;
                 }
                 std::thread::spawn(move || {
-                    if let Err(reason) = record(id, &flags, &samples) {
+                    if let Err(reason) = record(id, &flags, &samples, enhance, keep_raw) {
                         if !flags.cancelled.swap(true, Relaxed) {
                             diag::note("microphone_failed", &[]);
                             say("error", id, &reason);
@@ -267,6 +293,7 @@ fn replay(
     options: &Options,
     files: &[PathBuf],
     early: usize,
+    enhance: Mode,
 ) -> Result<(), String> {
     let asr = Asr::load(&model, options)?;
     let lexicon = options
@@ -279,6 +306,7 @@ fn replay(
             .filter(|w| w.sample_rate() == 16_000)
             .ok_or_else(|| format!("{}: not a 16 kHz wav", path.display()))?;
         let samples = wave.samples();
+        let mut split = Split::new(enhance);
         let release = samples.len().saturating_sub(early * 16);
         let (mut utterance, mut tail, mut waited) = (asr.start(), Tail::default(), 0);
         for n in 0.. {
@@ -289,8 +317,9 @@ fn replay(
                 padded[..rest.len()].copy_from_slice(rest);
                 &padded
             });
-            tail.push(frame);
-            utterance.accept(frame);
+            let (heard, detector) = split.split(frame);
+            tail.push(&detector);
+            utterance.accept(&heard);
             if start + FRAME > release {
                 waited += 20;
                 if tail.finished() {
@@ -314,7 +343,8 @@ fn replay(
 }
 
 const USAGE: &str = "rime-flow-voice --model DIR [--rime DIR] [--hotword-score N] \
-                     [--threads N] [--keep DIR] [--early MS] [--wav FILE...]\n\
+                     [--threads N] [--keep DIR] [--early MS] [--enhance off|tail|denoise] \
+                     [--wav FILE...]\n\
                      rime-flow-voice --export-recordings DIR NEW_DIR";
 
 fn main() {
@@ -323,6 +353,7 @@ fn main() {
         std::process::exit(2)
     };
     let (mut model, mut files, mut early) = (None, Vec::new(), 0);
+    let mut enhance = Mode::DEFAULT;
     let mut keeper = None;
     let mut options = Options {
         threads: 2,
@@ -361,6 +392,10 @@ fn main() {
             "--hotword-score" => options.hotword_score = number(),
             "--threads" => options.threads = number() as i32,
             "--early" => early = number() as usize,
+            "--enhance" => {
+                enhance = Mode::parse(&value)
+                    .unwrap_or_else(|| fail(format!("{name}: off, tail or denoise")))
+            }
             _ => fail(format!("unknown option {name}")),
         }
     }
@@ -368,8 +403,8 @@ fn main() {
         fail("--model is required".into())
     };
     if files.is_empty() {
-        serve(model, options, keeper);
-    } else if let Err(reason) = replay(model, &options, &files, early) {
+        serve(model, options, keeper, enhance);
+    } else if let Err(reason) = replay(model, &options, &files, early, enhance) {
         fail(reason);
     }
 }

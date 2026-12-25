@@ -6,6 +6,10 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Push-to-talk streaming speech core for Rime Flow. One child process per frontend, line protocol on stdio."
 
+[dependencies]
+# RNNoise in pure Rust (BSD-3-Clause): input cleanup on every platform, src/enhance.rs.
+nnnoiseless = { version = "0.5", default-features = false }
+
 # The prebuilt static libraries need the MSVC linker. The C API DLL links with either Windows
 # toolchain, so Windows uses it and ships the DLLs beside the program.
 [target.'cfg(not(windows))'.dependencies]
