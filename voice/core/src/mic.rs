@@ -293,6 +293,10 @@ mod queue {
     }
 }
 
+/// 20 ms each, 200 ms in all.
+#[cfg(target_os = "macos")]
+const BUFFERS: usize = 10;
+
 #[cfg(target_os = "macos")]
 pub struct Mic {
     queue: queue::Queue,
@@ -340,7 +344,9 @@ impl Mic {
                 return Err(fail("opening the microphone", status));
             }
             // Three 20 ms buffers keep the queue fed without adding latency.
-            for _ in 0..3 {
+            // Short buffers keep the last one small when the queue is disposed at the end; enough
+            // of them ride out a busy moment on the callback thread.
+            for _ in 0..BUFFERS {
                 let mut buffer = std::ptr::null_mut();
                 let status = AudioQueueAllocateBuffer(mic.queue, (FRAME * 2) as u32, &mut buffer);
                 if status != 0 {

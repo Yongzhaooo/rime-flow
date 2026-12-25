@@ -59,22 +59,39 @@ struct Session {
 }
 
 fn record(id: u64, flags: &Flags, audio: &Sender<Vec<f32>>) -> Result<(), String> {
+    let asked = Instant::now();
     let mut source = Mic::open()?;
     let mut frame = [0f32; FRAME];
     let mut tail = Tail::default();
+    let mut first = None;
+    let mut frames = 0u64;
     for n in 0..MAX_SECONDS * 50 {
         source.read(&mut frame)?;
         if flags.cancelled.load(Relaxed) {
             return Ok(());
         }
         if n == 0 {
+            first = Some(Instant::now());
             say("recording", id, "");
         }
+        frames += 1;
         tail.push(&frame);
         if audio.send(frame.to_vec()).is_err() || (flags.released.load(Relaxed) && tail.finished())
         {
             break;
         }
+    }
+    // Audio the device dropped shows as wall time the frames do not cover; speech before
+    // `open_ms` was never heard.
+    if let Some(first) = first {
+        diag::note(
+            "audio",
+            &[
+                ("open_ms", first.duration_since(asked).as_millis() as u64),
+                ("wall_ms", first.elapsed().as_millis() as u64 + 20),
+                ("frames_ms", frames * 20),
+            ],
+        );
     }
     Ok(())
 }

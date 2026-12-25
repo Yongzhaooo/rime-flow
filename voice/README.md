@@ -106,7 +106,7 @@ Linux 需要 `secret-tool` 和可用的桌面密钥环（Secret Service），请
 - Linux：`~/.local/state/rime-flow/voice.log`（设了 `XDG_STATE_HOME` 时在该目录下）
 - Windows：`%LOCALAPPDATA%\rime-flow\voice.log`
 
-每行是 Unix 时间、进程号、事件名和数字，例如 `final audio_ms=5760 wait_ms=74 empty=0 shrunk=0`。`wait_ms` 是松键到出整句的时间，`empty=1` 表示什么也没听出，`shrunk=1` 表示最终结果比最后一次预览短，可能漏了词；预览没来得及显示的漏词不会标出。另记启动版本、模型加载、麦克风和保存失败，以及崩溃在源码中的位置。不记录识别文字、录音、词表、路径、设备名和系统报错原文，但能看出什么时候用过语音、每次说了多久。
+每行是 Unix 时间、进程号、事件名和数字，例如 `final audio_ms=5760 wait_ms=74 empty=0 shrunk=0`。`wait_ms` 是松键到出整句的时间，`empty=1` 表示什么也没听出，`shrunk=1` 表示最终结果比最后一次预览短，可能漏了词；预览没来得及显示的漏词不会标出。每句另有一行 `audio open_ms=… wall_ms=… frames_ms=…`：`open_ms` 是按下到麦克风送来第一帧的时间，这之前说的话没有录到；`frames_ms` 明显小于 `wall_ms` 说明设备丢过音频。另记启动版本、模型加载、麦克风和保存失败，以及崩溃在源码中的位置。不记录识别文字、录音、词表、路径、设备名和系统报错原文，但能看出什么时候用过语音、每次说了多久。
 
 达到约 256 KB 时换新文件，只留一份旧的 `voice.log.1`，随时可以删除。启动前把环境变量 `RIME_FLOW_LOG` 设为空就不写日志，设为文件路径则写到那里。Linux 上核心无法启动或意外退出时，Fcitx5 自己的日志另有一行 `voice core`，只含错误码或退出状态。
 
