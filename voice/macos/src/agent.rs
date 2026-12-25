@@ -12,7 +12,7 @@
 //! Answer: `pass\n` when the key is not the agent's, otherwise one view block in the format of
 //! `rime::format`, which `lua/mixed_voice.lua` parses.
 use crate::rime::{format, Op};
-use crate::session::{Action, Key, Session, State};
+use crate::session::{Action, Key, Session, State, View};
 use std::time::{Duration, Instant};
 
 /// How long a release waits for the sentence. The core ends an utterance at most 500 ms after
@@ -20,6 +20,10 @@ use std::time::{Duration, Instant};
 const FINAL_WAIT: Duration = Duration::from_secs(3);
 /// How long a press waits for the microphone to open, so that "正在听…" shows at once.
 const OPEN_WAIT: Duration = Duration::from_millis(150);
+/// Shown when the microphone is not open by then: on the first use macOS is still asking for
+/// access. Rime redraws only on a key, so whatever the press shows stays until the release; an
+/// empty view would look as if the key did nothing.
+const OPENING: &str = "正在打开麦克风…";
 
 /// The speech core process, or a scripted one in tests.
 pub trait Core {
@@ -113,6 +117,13 @@ impl<C: Core> Agent<C> {
         match (commit, self.session.view()) {
             (Some(text), _) => format(id, Op::Commit, None, &text),
             (None, Some(view)) => format(id, Op::Show, Some(&view), ""),
+            (None, None) if self.session.state() == State::Recording => {
+                let view = View {
+                    aux: OPENING.into(),
+                    ..View::default()
+                };
+                format(id, Op::Show, Some(&view), "")
+            }
             (None, None) => format(id, Op::Clear, None, ""),
         }
     }
@@ -180,6 +191,8 @@ mod tests {
         queued: VecDeque<String>,
         sentence: &'static str,
         pieces: &'static str,
+        /// The microphone does not open, as while macOS asks for access.
+        closed: bool,
     }
 
     impl Core for Scripted {
@@ -189,7 +202,7 @@ mod tests {
         fn send(&mut self, line: &str) {
             self.sent.push(line.into());
             let id = line.split('\t').nth(1).unwrap_or("0");
-            if line.starts_with("start") {
+            if line.starts_with("start") && !self.closed {
                 self.queued.push_back(format!("recording\t{id}\t"));
             } else if line.starts_with("stop") {
                 self.queued
@@ -270,6 +283,19 @@ mod tests {
             "rime-flow-voice 1\n2\nclear\n-1\n\nend\n"
         );
         assert_eq!(a.core.sent.last().unwrap(), "cancel\t2");
+    }
+
+    #[test]
+    fn a_microphone_still_opening_is_said_so() {
+        let mut a = agent();
+        a.core.closed = true;
+        assert_eq!(
+            a.handle("key\tTrigger\t1"),
+            "rime-flow-voice 1\n1\nshow\n-1\n正在打开麦克风…\nend\n"
+        );
+        a.core.queued.push_back("recording\t1\t".into());
+        a.handle("key\tTrigger\t0");
+        assert_eq!(a.core.sent, ["start\t1", "stop\t1"]);
     }
 
     #[test]

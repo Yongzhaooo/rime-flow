@@ -125,6 +125,7 @@ macos/build.sh        # 产物在 target/release/librime_mixed_input.dylib
 - **失焦和密码框。** 输入上下文消失时插件发 `focus`，代理丢弃会话，不留文字。macOS 在安全输入框里会停用第三方输入法，所以密码框里不会触发。
 - **为什么要单独的 App。** macOS 的麦克风授权记在“负责的 App”名下。鼠须管没有声明 `NSMicrophoneUsageDescription`，它拉起的子进程录音会被拒绝（按系统规则推断，未实测）。所以代理放在自己的 `.app` 里（`voice/macos/Info.plist`），由 launchd 启动，第一次录音时系统弹窗询问一次。
 - **socket。** `~/Library/Application Support/rime-flow/voice/agent.sock`，目录 0700、socket 0600，接受连接前用 `getpeereid` 核对是同一用户；已有代理在运行时第二个拒绝启动。请求一行一个：`key NAME 1|0` 或 `focus`；回答 `pass` 或一个视图块。文字只在内存里，不像 Windows 那样经过加密文件。
+- **按下时的提示。** 按下后代理最多等 150 ms 让麦克风打开，打开了就显示“正在听…”。没打开（第一次使用时系统正在询问权限）就显示“正在打开麦克风…”：Rime 只在有按键时重画，这一屏会一直保留到松开，所以按下那一刻必须给出提示，否则看起来像没反应。
 - **实时预览暂不做。** Rime 只在有按键时刷新界面，按住期间显示“正在听…”，松开后直接出整句。要边说边出字，需要代理自己画一个不抢焦点的预览窗，作为第二阶段。
 
 ### 和其他端共用的部分
