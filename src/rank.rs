@@ -1,9 +1,20 @@
 //! Small INT8 character transformer that scores whole-sentence candidates.
 //! Reads the safetensors file of metasequoiaime/chinese-ime-lm (weights: Apache-2.0).
-use std::collections::HashMap;
+use super::pack::Bytes;
+use std::{collections::HashMap, io, ops::Range, path::Path, sync::Arc};
 
+/// INT8 weights, left where they are in the model file.
+struct Weights(Arc<Bytes>, Range<usize>);
+impl std::ops::Deref for Weights {
+    type Target = [i8];
+    fn deref(&self) -> &[i8] {
+        let bytes = &self.0[self.1.clone()];
+        // SAFETY: i8 and u8 have the same size and alignment, and every value is valid.
+        unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len()) }
+    }
+}
 struct Mat {
-    w: Vec<i8>,
+    w: Weights,
     scale: Vec<f32>,
     bias: Vec<f32>,
     cols: usize,
@@ -36,6 +47,14 @@ const GELU_STEPS: usize = 4096;
 
 impl Model {
     pub fn load(bytes: &[u8]) -> Option<Self> {
+        Self::read(Bytes::Owned(bytes.to_vec()))
+    }
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Self::read(Bytes::open(path)?).ok_or_else(|| io::ErrorKind::InvalidData.into())
+    }
+    fn read(file: Bytes) -> Option<Self> {
+        let file = Arc::new(file);
+        let bytes: &[u8] = &file;
         let n = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?) as usize;
         let end = n.checked_add(8)?;
         let head: serde_json::Value = serde_json::from_slice(bytes.get(8..end)?).ok()?;
@@ -61,19 +80,22 @@ impl Model {
         {
             return None;
         }
-        let raw = |name: &str, ty: &str, want: usize| -> Option<&[u8]> {
+        let raw = |name: &str, ty: &str, want: usize| -> Option<(Range<usize>, &[u8])> {
             let e = head.get(name)?;
             let o = e.get("data_offsets")?;
-            let s = data.get(o.get(0)?.as_u64()? as usize..o.get(1)?.as_u64()? as usize)?;
+            let range = o.get(0)?.as_u64()? as usize..o.get(1)?.as_u64()? as usize;
+            let s = data.get(range.clone())?;
             let size = match ty {
                 "F32" => 4,
                 _ => 1,
             };
-            (e.get("dtype")?.as_str()? == ty && s.len() == want * size).then_some(s)
+            (e.get("dtype")?.as_str()? == ty && s.len() == want * size)
+                .then_some((end + range.start..end + range.end, s))
         };
         let floats = |name: &str, want: usize| -> Option<Vec<f32>> {
             Some(
                 raw(name, "F32", want)?
+                    .1
                     .as_chunks::<4>()
                     .0
                     .iter()
@@ -83,10 +105,10 @@ impl Model {
         };
         let mat = |name: &str, rows: usize, cols: usize, bias: bool| -> Option<Mat> {
             Some(Mat {
-                w: raw(&format!("{name}.weight"), "I8", rows * cols)?
-                    .iter()
-                    .map(|&b| b as i8)
-                    .collect(),
+                w: Weights(
+                    file.clone(),
+                    raw(&format!("{name}.weight"), "I8", rows * cols)?.0,
+                ),
                 scale: floats(&format!("{name}.weight.scale"), rows)?,
                 bias: if bias {
                     floats(&format!("{name}.bias"), rows)?

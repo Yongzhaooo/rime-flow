@@ -101,6 +101,31 @@ device shell ime enable "$ime"
 device shell ime set "$ime"
 [[ $(device shell settings get secure default_input_method) == "$ime" ]]
 main=io.github.yongzhaooo.rimeflow/org.fcitx.fcitx5.android.ui.main.MainActivity
+# Android answers a force stop by selecting the system keyboard, but only some time later.
+# Wait for that, or it can undo the `ime set` that follows.
+stop_app() {
+    device shell am force-stop io.github.yongzhaooo.rimeflow
+    timeout 30 adb -s "$serial" shell "while settings get secure default_input_method | grep -Fx '$ime' >/dev/null; do sleep 0.2; done"
+}
+# Switch to the system keyboard before replacing ours. Changing the setting alone does not
+# detach the service until an editor takes focus, and on a hosted emulator one launch may
+# never get that far, so start the editor again and keep what the device showed.
+detach_ime() {
+    local try
+    device shell ime set "$original"
+    for try in 1 2 3; do
+        device shell am start -W -n "net.rimeflow.check/.KeyboardCheck\\\$Editor"
+        if timeout 20 adb -s "$serial" shell "until dumpsys input_method | grep -F 'mCurId=$original ' >/dev/null; do sleep 1; done"; then
+            return 0
+        fi
+        echo "System keyboard not attached, attempt $try" >&2
+        timeout 20 adb -s "$serial" shell dumpsys input_method > "$out/detach-$try-ime.log" || true
+        timeout 20 adb -s "$serial" shell dumpsys window windows > "$out/detach-$try-window.log" || true
+        timeout 20 adb -s "$serial" exec-out screencap -p > "$out/detach-$try-failure.png" || true
+        device shell am force-stop net.rimeflow.check
+    done
+    return 1
+}
 
 exercise() {
     local mode=$1 label=${2:-$1}
@@ -158,11 +183,8 @@ exercise landscape
 device shell cmd uimode night yes
 exercise landscape-dark
 device shell cmd uimode night no
-# Changing the setting alone does not detach the service until an editor takes focus.
 device shell wm size reset
-device shell ime set "$original"
-device shell am start -W -n "net.rimeflow.check/.KeyboardCheck\\\$Editor"
-timeout 30 adb -s "$serial" shell "until dumpsys input_method | grep -F 'mCurId=$original ' >/dev/null; do sleep 1; done"
+detach_ime
 install_ime -r "$apk"
 # Reopen the app before the editor, just as on first install, so Fcitx can reconnect.
 device shell am start -W -n io.github.yongzhaooo.rimeflow/org.fcitx.fcitx5.android.ui.main.MainActivity
@@ -237,14 +259,14 @@ if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
     # Speak and let go through the real microphone path, with the model where the
     # app looks for it. Files pushed by the shell belong to it, so hand them over.
     model=/data/media/0/Android/data/io.github.yongzhaooo.rimeflow/files/voice-model
-    device shell am force-stop io.github.yongzhaooo.rimeflow
+    stop_app
     device shell "rm -rf $model && cp -r /data/local/tmp/test-model $model &&
         chown -R \$(stat -c %u /data/data/io.github.yongzhaooo.rimeflow):ext_data_rw $model && chmod 2770 $model"
     device shell pm grant io.github.yongzhaooo.rimeflow android.permission.RECORD_AUDIO
     device shell am start -W -n "$main"
     exercise voice-on voice-ready
     device shell input keyevent KEYCODE_HOME
-    device shell ime set "$ime" # Stopping the app made the system pick another keyboard.
+    device shell ime set "$ime"
     adb -s "$serial" logcat -v raw -T 1 -s FlowMic:I </dev/null |
         while read -r line; do if [[ $line == speak ]]; then device emu avd rewindaudio </dev/null; fi; done > "$out/cues.log" &
     cue_pid=$!
@@ -271,7 +293,7 @@ device shell input keyevent KEYCODE_SLEEP
 timeout 15 adb -s "$serial" shell 'until dumpsys power | grep "mWakefulness=Asleep" >/dev/null; do sleep 0.2; done'
 device shell input keyevent KEYCODE_WAKEUP
 device shell wm dismiss-keyguard
-device shell am force-stop io.github.yongzhaooo.rimeflow
+stop_app
 device shell am start -W -n "$main"
 device shell input keyevent KEYCODE_HOME
 device shell ime set "$ime"
@@ -317,9 +339,7 @@ if [[ -n ${FLOW_UPGRADE_FROM:-} ]]; then
     exercise benchmark benchmark-before-repeat
     exercise clips-write legacy-clips-write
     check_history legacy
-    device shell ime set "$original"
-    device shell am start -W -n "net.rimeflow.check/.KeyboardCheck\\\$Editor"
-    timeout 30 adb -s "$serial" shell "until dumpsys input_method | grep -F 'mCurId=$original ' >/dev/null; do sleep 1; done"
+    detach_ime
     install_ime -r "$apk"
     device shell ime set "$ime"
     device shell am start -W -n "$main"
@@ -330,7 +350,7 @@ if [[ -n ${FLOW_UPGRADE_FROM:-} ]]; then
     check_history migrated
     # Lose the wrapped keys in a disposable copy, not the device keystore. The next
     # launch must refuse to overwrite surviving history and continue to accept typing.
-    device shell am force-stop io.github.yongzhaooo.rimeflow
+    stop_app
     device shell 'sqlite3 /data/user/0/io.github.yongzhaooo.rimeflow/databases/clbdb "UPDATE envelope SET keys=zeroblob(80)"'
     device shell am start -W -n "$main"
     device shell input keyevent KEYCODE_HOME

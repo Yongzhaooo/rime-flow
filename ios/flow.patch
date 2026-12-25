@@ -1,0 +1,344 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1e2f3b41778c3ed0212456fe706e80801a99c8b0..3906e6758d090418e575681e15b90f01010ce007 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -25,8 +25,10 @@ execute_process(
+     COMMAND_ERROR_IS_FATAL ANY
+ )
+ 
+-set(BUNDLE_IDENTIFIER "org.fcitx.Fcitx5")
++set(BUNDLE_IDENTIFIER "io.github.yongzhaooo.rimeflow")
+ set(BUNDLE_NAME "Fcitx5")
++set(FLOW_VERSION "0.0.0" CACHE STRING "Rime Flow version, three numbers")
++set(FLOW_BUILD "1" CACHE STRING "Rime Flow build number")
+ 
+ list(PREPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+ 
+diff --git a/assets/CMakeLists.txt b/assets/CMakeLists.txt
+index 31c3b987b6ae4750be1e3fb1810cd4ef27d893d1..35922d33c4467f809a654628e584866ed4a6bfb6 100644
+--- a/assets/CMakeLists.txt
++++ b/assets/CMakeLists.txt
+@@ -13,7 +13,7 @@ add_custom_target(png_images ALL
+     DEPENDS "${PROJECT_BINARY_DIR}/full-punc.png" "${PROJECT_BINARY_DIR}/half-punc.png"
+ )
+ 
+-set(ICON_SOURCE "${PROJECT_SOURCE_DIR}/fcitx5/data/icon/scalable/apps/org.fcitx.Fcitx5.svg")
++set(ICON_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/rime-flow.svg")
+ set(APPICON_SET "${PROJECT_SOURCE_DIR}/build/assets/AppIcon.appiconset")
+ set(ACTOOL_OUT "${PROJECT_SOURCE_DIR}/build/assets/actool_out")
+ 
+diff --git a/assets/SwiftTranslations/Main/en.lproj/InfoPlist.strings b/assets/SwiftTranslations/Main/en.lproj/InfoPlist.strings
+index 4f62342a2f9237880b9da8adc9975658b5230d46..64ebf3f4314ff4a21f38069f7c5bdc9e87924044 100644
+--- a/assets/SwiftTranslations/Main/en.lproj/InfoPlist.strings
++++ b/assets/SwiftTranslations/Main/en.lproj/InfoPlist.strings
+@@ -1 +1 @@
+-CFBundleDisplayName = "Fcitx5";
++CFBundleDisplayName = "Rime Flow";
+diff --git a/assets/SwiftTranslations/Main/zh-Hans.lproj/InfoPlist.strings b/assets/SwiftTranslations/Main/zh-Hans.lproj/InfoPlist.strings
+index d0de525c0def9d189a8721e9052ebcb3ac025ee6..dfdb9f8e6c7ff5514086a500c9682cb19cef5c51 100644
+--- a/assets/SwiftTranslations/Main/zh-Hans.lproj/InfoPlist.strings
++++ b/assets/SwiftTranslations/Main/zh-Hans.lproj/InfoPlist.strings
+@@ -1 +1 @@
+-CFBundleDisplayName = "小企鹅输入法";
++CFBundleDisplayName = "行云输入法";
+diff --git a/assets/SwiftTranslations/Main/zh-Hans.lproj/Localizable.strings b/assets/SwiftTranslations/Main/zh-Hans.lproj/Localizable.strings
+index 10c44be751fc518c815c2bd152884d1667142e83..1eba412a965fda0f954587edf17052bd4d8194cd 100644
+GIT binary patch
+delta 374
+zcmdlcHcxWH0!Be6hD3&9hE#?W1_g$EhCBv^$%!nY^*TUa9*|!Gq!U4+Kz14sW-=rL
+zaUw$wP^1i~s|ct!6Rb}UC=vh^PlcMN0F+B*C;-Y8flVm@()kQYU=_JQT?#<ad>|PF
+z)SnAfslea{l*?x*XV7C%;sbJRfmn&*S9qTv*hwY|3_X5|*$nX)gL(ePO`j3HGu5L=
+zC!NW_eS$&IyQwo~eD4+v@#&c8H@QDG@M_N4;EtJ029swnzS_KrNrQ3nKjsCKQ&@y}
+z6@X5t1eyyre{wvFIGX}Pj6Z9`<|!-_SXjXN4LEh|F<k}K0@RAIM2W$gfeR>tp?cy<
+UWdVe;33-qG7%Mi1a6V!L0P$vDRR910
+
+delta 105
+zcmbOyxlL@t0>;Tpm>y}kFr+e+0dWpPK0^VJPGL}BNMfjDPy*7nK&-^T5Pvb4wPAA|
+svjL+3LX<y-(cg96<XJ3RHcw$~W8q=&)AECewUkYk<I>rDgzFX~0AL*&umAu6
+
+diff --git a/assets/SwiftTranslations/Rime/en.lproj/InfoPlist.strings b/assets/SwiftTranslations/Rime/en.lproj/InfoPlist.strings
+index 6b8b7304d9fb7ba78297e8be9df9a99b856bbb3c..64ebf3f4314ff4a21f38069f7c5bdc9e87924044 100644
+--- a/assets/SwiftTranslations/Rime/en.lproj/InfoPlist.strings
++++ b/assets/SwiftTranslations/Rime/en.lproj/InfoPlist.strings
+@@ -1 +1 @@
+-CFBundleDisplayName = "Rime";
++CFBundleDisplayName = "Rime Flow";
+diff --git a/assets/SwiftTranslations/Rime/zh-Hans.lproj/InfoPlist.strings b/assets/SwiftTranslations/Rime/zh-Hans.lproj/InfoPlist.strings
+index 6b33c7b0af37b800b0c54ad03c80545a61551bf7..2edd3fae4914d72a3e66e34630c0a2a4534bb947 100644
+--- a/assets/SwiftTranslations/Rime/zh-Hans.lproj/InfoPlist.strings
++++ b/assets/SwiftTranslations/Rime/zh-Hans.lproj/InfoPlist.strings
+@@ -1 +1 @@
+-CFBundleDisplayName = "中州韵";
++CFBundleDisplayName = "行云";
+diff --git a/assets/app.entitlements b/assets/app.entitlements
+index 3dfe4f1ba638c75f689d858ec54dba294d685b61..7da74dd0f800984c4fe63fec5effa468d82c2539 100644
+--- a/assets/app.entitlements
++++ b/assets/app.entitlements
+@@ -4,7 +4,7 @@
+ <dict>
+   <key>com.apple.security.application-groups</key>
+   <array>
+-    <string>group.org.fcitx.Fcitx5</string>
++    <string>group.io.github.yongzhaooo.rimeflow</string>
+   </array>
+ </dict>
+ </plist>
+diff --git a/assets/keyboard.entitlements b/assets/keyboard.entitlements
+index 3dfe4f1ba638c75f689d858ec54dba294d685b61..7da74dd0f800984c4fe63fec5effa468d82c2539 100644
+--- a/assets/keyboard.entitlements
++++ b/assets/keyboard.entitlements
+@@ -4,7 +4,7 @@
+ <dict>
+   <key>com.apple.security.application-groups</key>
+   <array>
+-    <string>group.org.fcitx.Fcitx5</string>
++    <string>group.io.github.yongzhaooo.rimeflow</string>
+   </array>
+ </dict>
+ </plist>
+diff --git a/assets/rime-flow.svg b/assets/rime-flow.svg
+new file mode 100644
+index 0000000000000000000000000000000000000000..74f85f294becf871897578bde023a25cf844bb99
+--- /dev/null
++++ b/assets/rime-flow.svg
+@@ -0,0 +1,5 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
++  <path fill="#08776c" d="M0 0h108v108H0z"/>
++  <path fill="#fff" d="M37 70a13 13 0 0 1-1.5-25.9a18 18 0 0 1 34.6-3.3a14.7 14.7 0 0 1 1.9 29.2z"/>
++  <path fill="#08776c" d="M42 57h24a2 2 0 0 1 0 4H42a2 2 0 0 1 0-4z"/>
++</svg>
+diff --git a/cmake/MacOSXBundleInfo.plist.in b/cmake/MacOSXBundleInfo.plist.in
+index 9b228ae22f605583d3bb56cbb48e98e72485b1d3..de3f9f2d45f73610f53ca36867f4abe0de4ce846 100644
+--- a/cmake/MacOSXBundleInfo.plist.in
++++ b/cmake/MacOSXBundleInfo.plist.in
+@@ -9,9 +9,9 @@
+   <key>CFBundleDisplayName</key>
+   <string>@BUNDLE_NAME@</string>
+   <key>CFBundleVersion</key>
+-  <string>@PROJECT_VERSION@</string>
++  <string>@FLOW_BUILD@</string>
+   <key>CFBundleShortVersionString</key>
+-  <string>@PROJECT_VERSION@</string>
++  <string>@FLOW_VERSION@</string>
+   <key>CFBundleExecutable</key>
+   <string>@BUNDLE_NAME@</string>
+   <key>CFBundleIcons</key>
+@@ -39,7 +39,7 @@
+       <string>AppIcon</string>
+     </dict>
+   </dict>
+-  <!-- Register fcitx:// scheme. -->
++  <!-- Register rimeflow:// scheme. -->
+   <key>CFBundleURLTypes</key>
+   <array>
+     <dict>
+@@ -47,11 +47,11 @@
+       <string>@BUNDLE_IDENTIFIER@</string>
+       <key>CFBundleURLSchemes</key>
+       <array>
+-        <string>fcitx</string>
++        <string>rimeflow</string>
+       </array>
+     </dict>
+   </array>
+-  <!-- Recognize fcitx:// scheme. -->
++  <!-- Recognize rimeflow:// scheme. -->
+   <key>UIApplicationSceneManifest</key>
+   <dict>
+     <key>UIApplicationSupportsMultipleScenes</key>
+diff --git a/common/util.swift b/common/util.swift
+index e936ef671cd8112011460e577d1ee4d0fc16b744..d870a75572827c1d72e7d898f933d7393245cbd5 100644
+--- a/common/util.swift
++++ b/common/util.swift
+@@ -8,7 +8,7 @@ public let documents = FileManager.default.urls(for: .documentDirectory, in: .us
+ public let appGroup =
+   useAppGroup
+   ? (FileManager.default.containerURL(
+-    forSecurityApplicationGroupIdentifier: "group.org.fcitx.Fcitx5") ?? documents) : documents
++    forSecurityApplicationGroupIdentifier: "group.io.github.yongzhaooo.rimeflow") ?? documents) : documents
+ public let appGroupConfig = appGroup.appendingPathComponent("config")
+ public let appGroupTmp = appGroup.appendingPathComponent("tmp")
+ public let appGroupData = appGroup.appendingPathComponent("data")
+@@ -139,6 +139,9 @@ public func readJSON(_ file: URL) -> Any? {
+ // Call on both app and keyboard to initialize input method list after install.
+ public func initProfile() {
+   mkdirP(appGroupConfig.path)
++  // Wanxiang keeps small databases next to the deployed files, but nothing is deployed here: the
++  // app ships with deployed files and a keyboard has too little memory to do it.
++  mkdirP(appGroupData.appendingPathComponent("rime/build").path)
+   let profileURL = appGroupConfig.appendingPathComponent("profile")
+   if !profileURL.exists() {
+     try? FileManager.default.copyItem(
+diff --git a/engines/CMakeLists.txt b/engines/CMakeLists.txt
+index 2df2b369661136537a79fda47df0eca184d9a7e8..f56e13e15b534f0566da0398514dfcc20e605ff5 100644
+--- a/engines/CMakeLists.txt
++++ b/engines/CMakeLists.txt
+@@ -58,6 +58,9 @@ if (RIME)
+         "-lmarisa"
+         "-lopencc"
+         "-lglog"
++        # Rime Flow: before Lua, whose luaL_openlibs linit.o replaces.
++        "${PREBUILDER_LIB_DIR}/rime_flow_linit.o"
++        "${PREBUILDER_LIB_DIR}/librime_mixed_input.a"
+         "-llua"
+         "-lqjs"
+         "${LibJSCore}"
+diff --git a/ipc/ipc.swift b/ipc/ipc.swift
+index 255849f2ce8648e1c8b081d6f3416790b8863482..2a8e58cc6cf933751fd0c02d3936ef99eb25a6a9 100644
+--- a/ipc/ipc.swift
++++ b/ipc/ipc.swift
+@@ -14,7 +14,10 @@ public func openURL(_ urlString: String) {
+   Task { @MainActor in
+     // Check before canOpenURL, which may itself fail without keyboard full access.
+     guard openURLPermissionCheck?() ?? true else { return }
+-    if let url = URL(string: urlString), UIApplication.shared.canOpenURL(url) {
++    // Fcitx5 iOS answers to fcitx://, so this app is opened under its own scheme.
++    let own =
++      urlString.hasPrefix("fcitx://") ? "rimeflow" + urlString.dropFirst("fcitx".count) : urlString
++    if let url = URL(string: own), UIApplication.shared.canOpenURL(url) {
+       UIApplication.shared.open(url, options: [:], completionHandler: nil)
+     }
+   }
+diff --git a/keyboard/Info.plist.in b/keyboard/Info.plist.in
+index b627675ae1c17bbccf387f01677f95a02af7476d..c873946297af75b508c1c8e55d08222c173985d8 100644
+--- a/keyboard/Info.plist.in
++++ b/keyboard/Info.plist.in
+@@ -9,9 +9,9 @@
+   <key>CFBundleDisplayName</key>
+   <string>@keyboard@</string>
+   <key>CFBundleVersion</key>
+-  <string>@PROJECT_VERSION@</string>
++  <string>@FLOW_BUILD@</string>
+   <key>CFBundleShortVersionString</key>
+-  <string>@PROJECT_VERSION@</string>
++  <string>@FLOW_VERSION@</string>
+   <key>CFBundleExecutable</key>
+   <string>@keyboard@</string>
+   <key>NSExtension</key>
+diff --git a/scripts/generate-icons.sh b/scripts/generate-icons.sh
+index 4bb1b09edcb82b7ac64519e28b599787d2e46712..eb84755839fbcd4a3773290ef6ca9b8f29aa3550 100755
+--- a/scripts/generate-icons.sh
++++ b/scripts/generate-icons.sh
+@@ -1,7 +1,7 @@
+ #!/bin/zsh
+ set -e
+ 
+-SVG_ICON="fcitx5/data/icon/scalable/apps/org.fcitx.Fcitx5.svg"
++SVG_ICON="assets/rime-flow.svg"
+ ASSETS_DIR="build/assets"
+ APPICON_SET="$ASSETS_DIR/AppIcon.appiconset"
+ ACTOOL_OUT="$ASSETS_DIR/actool_out"
+diff --git a/scripts/simulator-paths.sh b/scripts/simulator-paths.sh
+index 617a895abb68cb4f2f51d082faf24dafd5eac484..e344fc592921959be03a398ba9a5ca6eefda3ed3 100755
+--- a/scripts/simulator-paths.sh
++++ b/scripts/simulator-paths.sh
+@@ -25,8 +25,8 @@ if (( $# > 1 )); then
+ fi
+ 
+ device=${1:-booted}
+-app_id=org.fcitx.Fcitx5
+-group_id=group.org.fcitx.Fcitx5
++app_id=io.github.yongzhaooo.rimeflow
++group_id=group.io.github.yongzhaooo.rimeflow
+ local_storage_id=group.com.apple.FileProvider.LocalStorage
+ 
+ if ! app_bundle=$(xcrun simctl get_app_container "$device" "$app_id" app); then
+diff --git a/src/AboutView.swift b/src/AboutView.swift
+index 92a1e553865770cfdf6655b35f8e8267125c4f66..e7aff88b3d206705b0af87d0742507b93753ea69 100644
+--- a/src/AboutView.swift
++++ b/src/AboutView.swift
+@@ -2,6 +2,7 @@ import SwiftUI
+ import SwiftUtil
+ 
+ let sourceRepo = "https://github.com/fcitx-contrib/fcitx5-ios"
++let flowRepo = "https://github.com/Yongzhaooo/rime-flow"
+ 
+ func urlButton(_ text: String, _ link: String) -> some View {
+   Link(text, destination: URL(string: link)!)
+@@ -20,21 +21,31 @@ struct AboutView: View {
+     GeometryReader { geometry in
+       let isPortrait = geometry.size.height > geometry.size.width
+       let texts = VStack(spacing: 8) {
+-        Text(String("Fcitx5 iOS"))  // no i18n by design
++        Text("Rime Flow")
+           .font(.system(size: 32))
+ 
++        Text(
++          Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
++
++        Text("Based on Fcitx5 iOS, not an official version. Please report problems to Rime Flow.")
++          .font(.system(size: 16))
++          .multilineTextAlignment(.center)
++          .padding(.horizontal, 24)
++
++        urlButton(NSLocalizedString("Rime Flow source code", comment: ""), flowRepo)
++
+         if appGroupAvailable {
+           Text("Signed")
+         } else {
+           Text("Unsigned")
+         }
+ 
+-        urlButton(String(commit.prefix(7)), sourceRepo + "/commit/" + commit)
++        urlButton("Fcitx5 iOS " + commit.prefix(7), sourceRepo + "/commit/" + commit)
+ 
+         Text(getDate())
+ 
+         HStack {
+-          Text("Developed by")
++          Text("Fcitx5 iOS by")
+           urlButton("Qijia Liu", "https://github.com/eagleoflqj")
+         }
+ 
+diff --git a/src/App.swift b/src/App.swift
+index 43bd5779b1048d7484048ab3c7121186aeb82a3e..b5b70eb31c39199b82e67027fedca622ad858c69 100644
+--- a/src/App.swift
++++ b/src/App.swift
+@@ -13,7 +13,9 @@ struct Fcitx5App: App {
+   var body: some Scene {
+     WindowGroup {
+       EmptyView().onOpenURL { url in
+-        SceneDelegate.contentView?.handleURL(url)
++        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
++        parts?.scheme = "fcitx"
++        SceneDelegate.contentView?.handleURL(parts?.url ?? url)
+       }.onChange(of: scenePhase) { newPhase in
+         if newPhase == .active {
+           FCITX_INFO("App is active")
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 81515629bb68faf3aff97ce901296df5a333e688..e0ba9dd137b0e4e29ba0d0c2f48680dc94825509 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -139,7 +139,7 @@ if (RIME)
+     list(APPEND DEFAULT_INPUT_METHODS rime)
+     generate_profile(Rime "src/Rime.appex" "rime")
+     fcitx5_get_addon_targets(RIME_TARGETS "${ENGINES_SOURCE_DIR}/fcitx5-rime")
+-    add_keyboard_extension(Rime "mul" "${RIME_TARGETS}")
++    add_keyboard_extension(Rime "zh-Hans" "${RIME_TARGETS}")
+     list(APPEND ENGINE_TARGETS ${RIME_TARGETS})
+ 
+     set(RIME_BINARY_DIR "${PROJECT_BINARY_DIR}/engines/fcitx5-rime")
+@@ -200,10 +200,6 @@ install_cxx_translations("po")
+ copy_to(app copy "${PROJECT_BINARY_DIR}/iosfrontend/iosfrontend.conf" "${ADDON_PREFIX}/iosfrontend.conf")
+ copy_to(app copy "${PROJECT_BINARY_DIR}/iosnotifications/notifications.conf" "${ADDON_PREFIX}/notifications.conf")
+ copy_to(app copy "${PROJECT_BINARY_DIR}/uipanel/uipanel.conf" "${ADDON_PREFIX}/uipanel.conf")
+-# spell
+-copy_to(app copy "${FCITX5_MODULE_BINARY_DIR}/spell/spell.conf" "${ADDON_PREFIX}/spell.conf")
+-copy_share_to(app copy fcitx5/spell/en_dict.fscd)
+-
+ # quickphrase
+ copy_to(app copy "${FCITX5_MODULE_BINARY_DIR}/quickphrase/quickphrase.conf" "${ADDON_PREFIX}/quickphrase.conf")
+ copy_to(app copy_directory "${PROJECT_SOURCE_DIR}/fcitx5/src/modules/quickphrase/quickphrase.d" "share/fcitx5/data/quickphrase.d")
+diff --git a/src/ContentView.swift b/src/ContentView.swift
+index f1ec2aa71e22736d0de8a45a20fb6073dcca40a2..26e722a6a80917e897c2d75b8c3fc306b7a4f7b2 100644
+--- a/src/ContentView.swift
++++ b/src/ContentView.swift
+@@ -118,7 +118,7 @@ struct ContentView: View {
+           }
+         }
+       }
+-      .navigationTitle(NSLocalizedString("Fcitx5", comment: ""))
++      .navigationTitle(NSLocalizedString("Rime Flow", comment: ""))
+       .navigationDestination(isPresented: $showClipboardSync) {
+         SyncConfigView()
+       }

@@ -4,6 +4,7 @@
 //! translator, so the user's dictionary, grammar model and learning keep applying.
 //! English tokens are dictionary words, corrected dictionary words, or unknown words kept
 //! as typed. All costs are scaled negative log probabilities, so they compare directly.
+use super::pack::{Origin, Packed, Section, Writer};
 use std::collections::{HashMap, HashSet};
 
 const SYLLABLES: &str = "a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu \
@@ -251,6 +252,11 @@ struct Word {
 
 pub struct Segmenter {
     syllables: HashSet<&'static str>,
+    /// The lists of `segment.bin`, used in place. The lists below then hold only personal terms,
+    /// whose ids follow the packed ones.
+    base: Option<Packed>,
+    /// Personal spelling and cost of words that are in `base`.
+    changed: HashMap<u32, Word>,
     /// Toneless pinyin keys such as "wo'men" with their negative log probability.
     pinyin: HashMap<Box<str>, f32>,
     words: Vec<Word>,
@@ -317,7 +323,7 @@ fn neg_log_probs<'a>(rows: impl IntoIterator<Item = (&'a str, u64)>) -> Vec<(&'a
         .collect()
 }
 
-fn fnv(parts: &[&[u8]]) -> u64 {
+pub(crate) fn fnv(parts: &[&[u8]]) -> u64 {
     let mut h = 0xcbf29ce484222325u64;
     for b in parts.iter().flat_map(|p| p.iter()) {
         h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
@@ -546,6 +552,8 @@ impl Segmenter {
         };
         Self {
             syllables: SYLLABLES.split(' ').collect(),
+            base: None,
+            changed: HashMap::new(),
             pinyin,
             words,
             index,
@@ -556,6 +564,161 @@ impl Segmenter {
             zh_deletes,
             params,
         }
+    }
+
+    /// What a packed file must have been built from to stand in for these lists.
+    pub(crate) fn origin(sources: [u64; 2], params: &Params) -> Origin {
+        let zh = if params.zh_typo > 0.0 {
+            params.zh_target_max
+        } else {
+            0.0
+        };
+        let on = (params.zh_typo > 0.0) as u32;
+        Origin {
+            sources,
+            params: [params.correct_max_cost.to_bits(), zh.to_bits(), on],
+        }
+    }
+
+    /// The lists as the content of `segment.bin`. Only for a segmenter without personal terms.
+    pub(crate) fn pack(&self, sources: [u64; 2]) -> Vec<u8> {
+        use Section::*;
+        assert!(self.base.is_none());
+        let mut out = Writer::new(Self::origin(sources, &self.params));
+        let keys: Vec<&str> = self.keys.iter().map(|k| &**k).collect();
+        out.strings(Keys, KeyText, &keys);
+        let texts: Vec<&str> = self.words.iter().map(|w| &*w.text).collect();
+        out.strings(Words, WordText, &texts);
+        out.costs(WordCost, self.words.iter().map(|w| w.cost));
+        out.slots(WordSlots, &keys);
+        let mut pinyin: Vec<(&str, f32)> = self.pinyin.iter().map(|(k, c)| (&**k, *c)).collect();
+        pinyin.sort_unstable_by_key(|r| r.0);
+        let keys: Vec<&str> = pinyin.iter().map(|r| r.0).collect();
+        out.strings(Pinyin, PinyinText, &keys);
+        out.costs(PinyinCost, pinyin.iter().map(|r| r.1));
+        out.slots(PinyinSlots, &keys);
+        out.index(Deletes, DeleteIds, &self.deletes);
+        out.costs(Letters, self.letters.iter().copied());
+        let keys: Vec<&str> = self.zh_keys.iter().map(|r| &*r.0).collect();
+        out.strings(ZhKeys, ZhText, &keys);
+        out.costs(ZhCost, self.zh_keys.iter().map(|r| r.1));
+        out.index(ZhDeletes, ZhDeleteIds, &self.zh_deletes);
+        out.finish()
+    }
+
+    /// A segmenter over packed lists. Same results as `new` with the lists they were made from.
+    pub(crate) fn packed(base: Packed, params: Params) -> Self {
+        let letters = (0..base.len(Section::Letters))
+            .map(|i| base.cost(Section::Letters, i))
+            .collect();
+        Self {
+            syllables: SYLLABLES.split(' ').collect(),
+            base: Some(base),
+            changed: HashMap::new(),
+            pinyin: HashMap::new(),
+            words: Vec::new(),
+            index: HashMap::new(),
+            keys: Vec::new(),
+            deletes: Vec::new(),
+            letters,
+            zh_keys: Vec::new(),
+            zh_deletes: Vec::new(),
+            params,
+        }
+    }
+
+    /// The id of the first word that is not packed.
+    fn first_own(&self) -> usize {
+        self.base.as_ref().map_or(0, |b| b.len(Section::WordCost))
+    }
+
+    fn find_word(&self, key: &str) -> Option<u32> {
+        if let Some(&id) = self.index.get(key) {
+            return Some(id);
+        }
+        let b = self.base.as_ref()?;
+        b.find(Section::WordSlots, Section::Keys, Section::KeyText, key)
+            .map(|id| id as u32)
+    }
+
+    fn word_key(&self, id: u32) -> &str {
+        let id = id as usize;
+        match &self.base {
+            Some(b) if id < self.first_own() => b.string(Section::Keys, Section::KeyText, id),
+            _ => &self.keys[id - self.first_own()],
+        }
+    }
+
+    fn word(&self, id: u32) -> (&str, f32) {
+        match &self.base {
+            Some(b) if (id as usize) < self.first_own() => match self.changed.get(&id) {
+                Some(w) => (&w.text, w.cost),
+                None => (
+                    b.string(Section::Words, Section::WordText, id as usize),
+                    b.cost(Section::WordCost, id as usize),
+                ),
+            },
+            _ => {
+                let w = &self.words[id as usize - self.first_own()];
+                (&w.text, w.cost)
+            }
+        }
+    }
+
+    fn pinyin_cost(&self, key: &str) -> Option<f32> {
+        match &self.base {
+            Some(b) => b
+                .find(
+                    Section::PinyinSlots,
+                    Section::Pinyin,
+                    Section::PinyinText,
+                    key,
+                )
+                .map(|i| b.cost(Section::PinyinCost, i)),
+            None => self.pinyin.get(key).copied(),
+        }
+    }
+
+    fn zh_len(&self) -> usize {
+        match &self.base {
+            Some(b) => b.len(Section::ZhCost),
+            None => self.zh_keys.len(),
+        }
+    }
+
+    fn zh_target(&self, id: usize) -> (&str, f32) {
+        match &self.base {
+            Some(b) => (
+                b.string(Section::ZhKeys, Section::ZhText, id),
+                b.cost(Section::ZhCost, id),
+            ),
+            None => (&self.zh_keys[id].0, self.zh_keys[id].1),
+        }
+    }
+
+    /// Ids under hash `h` of a delete index, packed and own rows together in ascending order.
+    fn listed<'a>(
+        &'a self,
+        packed: (Section, Section),
+        own: &'a [(u64, u32)],
+        h: u64,
+    ) -> impl Iterator<Item = u32> + 'a {
+        let lo = own.partition_point(|e| e.0 < h);
+        let mut own = own[lo..]
+            .iter()
+            .take_while(move |e| e.0 == h)
+            .map(|e| e.1)
+            .peekable();
+        let mut base = self
+            .base
+            .iter()
+            .flat_map(move |b| b.listed(packed.0, packed.1, h))
+            .peekable();
+        std::iter::from_fn(move || match (own.peek(), base.peek()) {
+            (Some(a), Some(b)) if a < b => own.next(),
+            (_, Some(_)) => base.next(),
+            _ => own.next(),
+        })
     }
 
     /// Reviewed personal names: they set the spelling and are at least as likely as a common
@@ -582,17 +745,26 @@ impl Segmenter {
 
     fn add_named_term(&mut self, text: &str, key: &str, weight: u32) {
         let cost = self.params.term - (weight as f32).ln().min(3.0);
-        let id = *self.index.entry(key.into()).or_insert_with(|| {
+        let first_own = self.first_own();
+        let id = self.find_word(key).unwrap_or_else(|| {
             self.keys.push(key.into());
             self.words.push(Word {
                 text: text.into(),
                 cost,
             });
-            self.words.len() as u32 - 1
+            let id = (first_own + self.words.len() - 1) as u32;
+            self.index.insert(key.into(), id);
+            id
         });
-        let word = &mut self.words[id as usize];
-        word.text = text.into();
-        word.cost = word.cost.min(cost);
+        let word = Word {
+            text: text.into(),
+            cost: self.word(id).1.min(cost),
+        };
+        if (id as usize) < first_own {
+            self.changed.insert(id, word);
+        } else {
+            self.words[id as usize - first_own] = word;
+        }
         if key.len() >= 4 {
             let mut hashes = Vec::new();
             delete_hashes(key.as_bytes(), &mut hashes);
@@ -610,13 +782,13 @@ impl Segmenter {
     }
 
     fn word_cost(&self, id: u32, typed_len: usize) -> f32 {
-        let w = &self.words[id as usize];
+        let (text, cost) = self.word(id);
         let p = &self.params;
-        let mut cost = p.en_scale * w.cost;
-        if typed_len <= 2 && !w.text.bytes().all(|b| b.is_ascii_uppercase()) {
+        let mut cost = p.en_scale * cost;
+        if typed_len <= 2 && !text.bytes().all(|b| b.is_ascii_uppercase()) {
             cost += p.short_word;
         }
-        if self.is_syllable(&self.keys[id as usize]) {
+        if self.is_syllable(self.word_key(id)) {
             cost += p.syllable_word;
         }
         cost
@@ -629,15 +801,11 @@ impl Segmenter {
         delete_hashes(s.as_bytes(), hashes);
         let start = out.len();
         for &h in hashes.iter() {
-            let lo = self.deletes.partition_point(|e| e.0 < h);
-            for &(eh, id) in &self.deletes[lo..] {
-                if eh != h {
-                    break;
-                }
+            for id in self.listed((Section::Deletes, Section::DeleteIds), &self.deletes, h) {
                 if out[start..].iter().any(|c| c.0 == id) {
                     continue;
                 }
-                let key = &self.keys[id as usize];
+                let key = self.word_key(id);
                 let d = osa(s.as_bytes(), key.as_bytes());
                 if d >= 1 && d <= max {
                     out.push((
@@ -665,7 +833,7 @@ impl Segmenter {
                     k.push('\'');
                 }
                 k.push_str(syl);
-                if let Some(&c) = self.pinyin.get(k.as_str()) {
+                if let Some(c) = self.pinyin_cost(&k) {
                     out.push((j, p.zh_scale * c));
                 }
                 if depth < 3 {
@@ -697,7 +865,7 @@ impl Segmenter {
         let mut fixes = Vec::new();
         // "I" is the only one-letter word kept: no pinyin syllable starts with i.
         if input.as_bytes()[i] == b'i' {
-            if let Some(&id) = self.index.get("i") {
+            if let Some(id) = self.find_word("i") {
                 out.push((i + 1, self.word_cost(id, 1), Kind::Word(id, false)));
             }
         }
@@ -708,7 +876,7 @@ impl Segmenter {
             let c = letter(input.as_bytes()[j - 1]);
             spelling += self.letters[(a * 27 + b) * 27 + c];
             (a, b) = (b, c);
-            if let Some(&id) = self.index.get(s) {
+            if let Some(id) = self.find_word(s) {
                 out.push((j, self.word_cost(id, s.len()), Kind::Word(id, false)));
             } else if s.len() >= 4 {
                 fixes.clear();
@@ -745,10 +913,17 @@ impl Segmenter {
     }
 
     fn zh_key(&self, flat: &str) -> Option<f32> {
-        self.zh_keys
-            .binary_search_by(|(k, _)| (**k).cmp(flat))
-            .ok()
-            .map(|i| self.zh_keys[i].1)
+        let (mut lo, mut hi) = (0, self.zh_len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (key, cost) = self.zh_target(mid);
+            match key.cmp(flat) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Some(cost),
+            }
+        }
+        None
     }
 
     /// Chinese words starting at `i` that undo one slipped key: (end, cost, target id, slip).
@@ -793,12 +968,9 @@ impl Segmenter {
             delete_hashes(typed.as_bytes(), hashes);
             let start = out.len();
             for &h in hashes.iter() {
-                let lo = self.zh_deletes.partition_point(|e| e.0 < h);
-                for &(eh, id) in &self.zh_deletes[lo..] {
-                    if eh != h {
-                        break;
-                    }
-                    let (target, cost) = &self.zh_keys[id as usize];
+                let packed = (Section::ZhDeletes, Section::ZhDeleteIds);
+                for id in self.listed(packed, &self.zh_deletes, h) {
+                    let (target, cost) = self.zh_target(id as usize);
                     let Some(kind) = slip(typed.as_bytes(), target.as_bytes()) else {
                         continue;
                     };
@@ -819,7 +991,7 @@ impl Segmenter {
                         && !readable
                         && self.stable_sides(whole, i, j, n, p.zh_ctx)
                         // Next to English the gap may be an English word itself ("ui").
-                        && (p.zh_ctx <= 0.0 || !self.index.contains_key(typed))
+                        && (p.zh_ctx <= 0.0 || self.find_word(typed).is_none())
                     {
                         p.zh_bound
                     } else {
@@ -864,7 +1036,7 @@ impl Segmenter {
             return Vec::new();
         }
         let p = self.params;
-        let correcting = p.zh_typo > 0.0 && !self.zh_keys.is_empty();
+        let correcting = p.zh_typo > 0.0 && self.zh_len() > 0;
         let max_fixes = p.zh_fixes.clamp(0.0, 8.0) as u8;
         let whole = if correcting {
             self.whole_syllables(input)
@@ -911,7 +1083,7 @@ impl Segmenter {
                     fixes.push(Fix {
                         start: i,
                         end: j,
-                        code: self.zh_keys[id as usize].0.to_string(),
+                        code: self.zh_target(id as usize).0.to_string(),
                         slip,
                     });
                 }
@@ -1083,7 +1255,7 @@ impl Segmenter {
                         close(&pieces, &mut code, &mut dirty, &mut fixed);
                     }
                     corrected |= fix;
-                    pieces.push(Piece::English(self.words[id as usize].text.to_string()));
+                    pieces.push(Piece::English(self.word(id).0.to_string()));
                 }
                 Kind::Raw => {
                     if matches!(pieces.last(), Some(Piece::Pinyin(..))) {

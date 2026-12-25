@@ -131,7 +131,7 @@ jobs:
           sdkmanager 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
 
       - name: Verify signed package and exercise the native emulator build
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           if [[ $BUILD_ABI == x86_64 ]]; then
             test -s "${FLOW_UPGRADE_FROM:?}"

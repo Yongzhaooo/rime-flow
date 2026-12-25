@@ -8,10 +8,13 @@ use std::{fs, io, path::Path};
     any(
         windows,
         target_os = "android",
+        target_os = "ios",
+        all(target_os = "macos", feature = "static-host"),
         all(target_os = "linux", feature = "lua55")
     )
 ))]
 mod lua;
+mod pack;
 pub mod rank;
 pub mod segment;
 
@@ -175,13 +178,44 @@ fn read_counts(text: &str) -> io::Result<Vec<(&str, u64)>> {
         .collect()
 }
 
+fn parse_lists(dir: &Path, params: segment::Params) -> io::Result<segment::Segmenter> {
+    let english = fs::read_to_string(dir.join("english.tsv"))?;
+    let pinyin = fs::read_to_string(dir.join("pinyin.tsv"))?;
+    Ok(segment::Segmenter::new(
+        read_counts(&english)?,
+        read_counts(&pinyin)?,
+        params,
+    ))
+}
+
+fn list_sizes(dir: &Path) -> io::Result<[u64; 2]> {
+    let size = |name| Ok::<_, io::Error>(dir.join(name).metadata()?.len());
+    Ok([size("english.tsv")?, size("pinyin.tsv")?])
+}
+
+fn packed_lists(dir: &Path, params: segment::Params) -> Option<segment::Segmenter> {
+    let file = pack::Bytes::open(&dir.join("segment.bin")).ok()?;
+    let origin = segment::Segmenter::origin(list_sizes(dir).ok()?, &params);
+    let lists = pack::Packed::new(file, origin)?;
+    Some(segment::Segmenter::packed(lists, params))
+}
+
+/// The content of `segment.bin` for the lists and the optional `segment.params` in `dir`.
+/// Personal terms are not part of it.
+pub fn pack_lists(dir: &Path) -> io::Result<Vec<u8>> {
+    Ok(parse_lists(dir, host_params(dir)?)?.pack(list_sizes(dir)?))
+}
+
 /// Load `english.tsv` and `pinyin.tsv` (key, count) from `dir` for the route B segmenter,
 /// plus the English rows of the optional personal `terms.tsv`. Chinese rows are skipped:
 /// the host converts Chinese, so such words belong in its own dictionary.
+///
+/// A `segment.bin` made from the same lists and parameters is used in their place.
 pub fn load_segmenter(dir: &Path, params: segment::Params) -> io::Result<segment::Segmenter> {
-    let english = fs::read_to_string(dir.join("english.tsv"))?;
-    let pinyin = fs::read_to_string(dir.join("pinyin.tsv"))?;
-    let mut seg = segment::Segmenter::new(read_counts(&english)?, read_counts(&pinyin)?, params);
+    let mut seg = match packed_lists(dir, params) {
+        Some(seg) => seg,
+        None => parse_lists(dir, params)?,
+    };
     // The personal list is optional, so its errors never switch off the base split: a list
     // that cannot be read as a whole (unreadable, not UTF-8, over 1 MiB or 2000 rows) is
     // ignored, a row that cannot be parsed is skipped. The installer reports both.
@@ -201,6 +235,10 @@ pub fn load_segmenter(dir: &Path, params: segment::Params) -> io::Result<segment
 /// `name=value,name=value` line, for opt-in experiments such as Chinese typo correction;
 /// a malformed file is an error, so a typo never silently falls back to other settings.
 pub fn load_host_segmenter(dir: &Path) -> io::Result<segment::Segmenter> {
+    load_segmenter(dir, host_params(dir)?)
+}
+
+fn host_params(dir: &Path) -> io::Result<segment::Params> {
     let mut params = segment::Params::default();
     let path = dir.join("segment.params");
     if path.try_exists()? {
@@ -211,7 +249,7 @@ pub fn load_host_segmenter(dir: &Path) -> io::Result<segment::Segmenter> {
             .parse(fs::read_to_string(&path)?.trim())
             .ok_or_else(invalid)?;
     }
-    load_segmenter(dir, params)
+    Ok(params)
 }
 
 fn is_han(c: char) -> bool {

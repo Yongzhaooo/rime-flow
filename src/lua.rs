@@ -25,7 +25,7 @@ extern "C" {
 type Slot = *mut Mixed;
 const NAME: &[u8] = b"rime_mixed_input.v1\0";
 // lua_upvalueindex(1) follows LUA_REGISTRYINDEX, which changed in 5.5.
-#[cfg(any(windows, target_os = "android"))]
+#[cfg(not(target_os = "linux"))]
 const UPVALUE_ONE: c_int = -1_001_001;
 #[cfg(target_os = "linux")]
 const UPVALUE_ONE: c_int = -(c_int::MAX / 2 + 1001);
@@ -215,8 +215,7 @@ unsafe extern "C" fn luaopen_rime_mixed_rank(l: State) -> c_int {
     lua_setfield(l, -2, c"__gc".as_ptr().cast());
     lua_setmetatable(l, -2);
     let loaded = std::panic::catch_unwind(|| {
-        let bytes = std::fs::read(Path::new(&arg(l, 1)?)).ok()?;
-        let model = Model::load(&bytes)?;
+        let model = Model::open(Path::new(&arg(l, 1)?)).ok()?;
         Some(Box::new((model, RefCell::new(Ranker::new()))))
     });
     if let Ok(Some(model)) = loaded {

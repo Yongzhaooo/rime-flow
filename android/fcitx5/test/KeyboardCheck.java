@@ -144,6 +144,7 @@ public final class KeyboardCheck extends Instrumentation {
             startActivitySync(new Intent(getTargetContext(), Editor.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             awaitEditorFocus();
+            if (!mode.equals("benchmark")) awaitKeyboard();
             if (mode.equals("mic-cancel")) {
                 // Opt-in physical-device check only. No audio, preview or screenshots are saved.
                 key("分词");
@@ -244,6 +245,25 @@ public final class KeyboardCheck extends Instrumentation {
             SystemClock.sleep(80);
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError("Editor did not regain focus");
+    }
+
+    /**
+     * After a force stop Android sometimes never starts the keyboard it was asked to show, and
+     * only looks again at the next request. Ask again, as a tap on the field would, and say so.
+     */
+    private void awaitKeyboard() {
+        for (int asked = 1; asked <= 4; asked++) {
+            long deadline = SystemClock.uptimeMillis() + 4000;
+            while (SystemClock.uptimeMillis() < deadline) {
+                if (keyboard() != null) {
+                    if (asked > 1) passed.add("keyboard requested " + asked + " times");
+                    return;
+                }
+                SystemClock.sleep(80);
+            }
+            runOnMainSync(() -> editor.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(editor.field, 0));
+        }
     }
 
     private AccessibilityNodeInfo setting(String... labels) {
