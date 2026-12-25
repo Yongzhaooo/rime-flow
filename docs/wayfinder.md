@@ -13,7 +13,7 @@
 - **键盘混输**：保留 `mixed_split` + 万象转换 + 64 字母默认上限；`mixed_input` 只作对照；R8-A 不合入。R10-A v1 独立复算也建议保留当前路线和 64，候选数 0；本轮只有切分器诊断与归档复算，尚未跑真实引擎或新留出。
 - **整句模型与错键修正**：2026-12-21 起默认开启，手机和电脑共用 8.4 MB 字符模型，Android 改为自己编译 librime 1.17.0。维护者的小米已安装，Linux 日用目录已升级并重新部署。电脑保留万象语法模型，用户确认没有明显性能压力。待办：真人错键、低端手机和上文利用。数据与选型见[整句模型](sentence-model.md)。
 - **Windows 安装包**：2026-12-21 起 `windows/build.sh` 在 Linux 上产出免编译的 zip，配合官方小狼毫 0.18.0。Wine 和 GitHub Actions 的 Windows Server 2022 上，安装、升级、卸载和引擎测试都已通过，应用窗口、候选框和耗时待真机验证。CI 在推送相关文件后自动打包并测试，`v*` 标签会把 APK 和 Windows zip 一起附到 Release。macOS 见下一条。
-- **macOS（2026-12-25，分支 `feat/macos`）**：沿用官方鼠须管，插件链接鼠须管自带的 Lua。隔离目录里用鼠须管 1.1.2（librime 1.16.0）和 nightly（1.19.0）的真实引擎跑 `eval/check_commit.py` 都通过，1.16.0 没有整句优选。还没有装进鼠须管实际使用，语音暂不做。见 [macOS 说明](../macos/README.md)。
+- **macOS（2026-12-25，分支 `feat/macos`，未推送）**：沿用官方鼠须管，插件链接鼠须管自带的 Lua。键盘混输和语音都已装进维护者本机的鼠须管 nightly 日用：语音由 `Rime Flow Voice.app`（LaunchAgent）录音识别，按住 Rime 的 `Alt_R` 说话，松开出整句候选。维护者把 Option 和 Command 对调过，实际按的是物理右 Command。隔离测试和实测数字见 [macOS 说明](../macos/README.md#语音)。待办：触发键可配置，让没对调的用户也能用右 Command（`Super_R`）。难点在于鼠须管不把 Command 组合键的 keyDown 交给 Rime，`Cmd+C` 这类快捷键也会先触发录音，需要按时长或空结果丢弃，并在真机核对。
 - **R8-B edit**：已合入主分支，开关 `mixed_input/revise_fast_menu` 桌面默认关闭，Android 内置方案已开启。新增 `lua/mixed_revise_menu.lua` 并接入 `mixed_split.lua`，`tools/install.py` 的安装、升级和卸载清单已包含该模块；隔离引擎回归、27 个直接相关 Python 测试和 Cargo 检查通过。两批留出 P95 分别 56.9→29.0 ms、42.4→17.5 ms，逐键可见差异 0；Linux 隔离 GTK 3 窗口验证了开关两态，Windows 小狼毫窗口仍待验证，桌面保持默认关闭。length 结论：不建议自动改默认 64。
 - **R8-C**：已收卷，判决**保留 BASE**，不合并候选 Y1（两批留出只有一批越过冻结阈值）。附带发现 librime-lua 每次翻译后全量 GC，约 6 ms/键，属于上游问题，不是本路改动。
 - **R9 语音**：Linux 和 Windows 桌面实验版已支持独立开关与加密保存。Linux 隔离 Fcitx5 和 KWin/GTK 3 窗口通过，Windows 在 Wine 下通过前端与小狼毫引擎测试，仍需真机。91 条本地录音已做[回放对照](verification.md#桌面语音与本机回放)，不能据此推算日用准确率。
