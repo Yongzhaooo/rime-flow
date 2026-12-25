@@ -174,6 +174,34 @@ fn wav(samples: &[f32], metadata: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn missing_or_invalid_key_id_never_replaces_the_key_or_writes_plaintext() {
+        let dir = std::env::temp_dir().join(format!("keep-locked-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let old = dir.join("old.rfv");
+        let data = Vault::ephemeral().seal(b"old recording".to_vec()).unwrap();
+        std::fs::write(&old, &data).unwrap();
+        let key = dir.join(".voice-key-id");
+        for invalid in [false, true] {
+            if invalid {
+                std::fs::write(&key, b"corrupt").unwrap();
+            }
+            // Neither case requires a real keyring. Reopening must not mint a replacement key.
+            let keeper = Keeper::new(dir.clone());
+            keeper.offer(1, vec![0.25], "synthetic transcript", "sample");
+            let record = keeper.settle(1, "accept", "sample").unwrap();
+            assert!(keeper.save(record).is_err());
+            assert!(export(&dir, &dir.join("export")).is_err());
+            assert_eq!(std::fs::read(&old).unwrap(), data);
+            assert_eq!(dir.read_dir().unwrap().count(), 1 + usize::from(invalid));
+            if invalid {
+                assert_eq!(std::fs::read(&key).unwrap(), b"corrupt");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn writes_only_the_settled_result() {
         let directory = std::env::temp_dir().join(format!("keep-test-{}", std::process::id()));

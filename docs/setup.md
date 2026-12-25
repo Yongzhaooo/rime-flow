@@ -89,7 +89,9 @@ python3 -B tools/install.py install <万象用户目录副本> --terms examples/
 python3 -B tools/install.py uninstall <万象用户目录副本>
 ```
 
-安装器在 `wanxiang.custom.yaml` 末尾写入带标记的配置，用 `mixed-input/installed.tsv` 记录插件文件的哈希。升级时重跑 `install`，省略 `--terms` 可保留已装的个人词表。旧版没有哈希清单，升级前请备份自行改过的插件文件。不要只替换 DLL 或删除 Lua。安装、升级和卸载后都要重新部署 Rime。
+安装器在 `wanxiang.custom.yaml` 末尾写入带标记的配置，用 `mixed-input/installed.tsv` 记录插件文件的哈希。升级时重跑 `install`，省略 `--terms` 可保留已装的个人词表。文件被改过或缺少清单时，先核对并另存冲突文件，再移开它们重试。不要只替换 DLL 或删除 Lua。安装、升级和卸载后都要重新部署 Rime。
+
+插件安装或升级写入失败时，安装器会撤回本次更改。若恢复也失败，保留提示中的恢复目录，先核对原文件再重试。这不包括断电、强制结束进程、添加万象或之后的宿主部署。
 
 安装时传入的词表若有错误行、不是 UTF-8 或超出容量，安装器报出行号和原因后退出，不改任何文件。安装后手改 `mixed-input/terms.tsv` 出错时，插件跳过错误行；整份读不了或超出容量时忽略整份词表，基础混输仍可用。用下面的只读命令检查文件和各行是否符合安装格式，改好或恢复原文件后重启小狼毫即可。手改词表中的中文行只有重新 `install --terms` 才会进入词典包。
 
