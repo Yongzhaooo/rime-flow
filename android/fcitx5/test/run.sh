@@ -118,9 +118,7 @@ exercise() {
         return 1
     fi
     case $mode in
-        *voice-review) for shot in review options dropped; do
-            device pull "/sdcard/Android/data/net.rimeflow.check/files/voice-$shot.png" "$out/$label-$shot.png"; done ;;
-        voice-*|privacy-*|settings-*|clips-*|edit|photo-import-*|photo-toggle|benchmark) ;;
+        voice-*|landscape-voice|privacy-*|settings-*|clips-*|edit|photo-import-*|photo-toggle|benchmark) ;;
         *) device pull "$screenshot" "$out/$label.png" ;;
     esac
     case $mode in
@@ -220,11 +218,9 @@ if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
     done
     device push "$work/voice.jar" "$work/sample.pcm" "$work/tail.pcm" /data/local/tmp/ >/dev/null
     device shell chmod 444 /data/local/tmp/voice.jar
-    unzip -q "$apk" 'assets/usr/share/rime-data/dicts/*' assets/usr/share/rime-data/mixed-input/english.tsv -d "$work/words"
-    device push "$work/words/assets/usr/share/rime-data" /data/local/tmp/words >/dev/null
     package=$(device shell pm path io.github.yongzhaooo.rimeflow)
     lib=${package#package:}
-    if ! device shell "CLASSPATH=/data/local/tmp/voice.jar app_process /system/bin org.fcitx.fcitx5.android.input.voice.NativeVoice ${lib%/*}/lib/x86_64 /data/local/tmp/test-model /sdcard/Android/data/io.github.yongzhaooo.rimeflow/files/data/rime /data/local/tmp/sample.pcm /data/local/tmp/tail.pcm /data/local/tmp/words" | tee "$out/voice-jni.log"; then
+    if ! device shell "CLASSPATH=/data/local/tmp/voice.jar app_process /system/bin org.fcitx.fcitx5.android.input.voice.NativeVoice ${lib%/*}/lib/x86_64 /data/local/tmp/test-model /sdcard/Android/data/io.github.yongzhaooo.rimeflow/files/data/rime /data/local/tmp/sample.pcm /data/local/tmp/tail.pcm" | tee "$out/voice-jni.log"; then
         device logcat -d -b crash | tee "$out/crash.log"
         exit 1
     fi
@@ -238,7 +234,7 @@ timeout 30 adb -s "$serial" wait-for-device
 [[ $(device shell id -u) == 0 && $(device emu avd name | head -1 | tr -d '\r') == "$name" ]]
 
 if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
-    # Speak, correct and confirm through the real microphone path, with the model where the
+    # Speak and let go through the real microphone path, with the model where the
     # app looks for it. Files pushed by the shell belong to it, so hand them over.
     model=/data/media/0/Android/data/io.github.yongzhaooo.rimeflow/files/voice-model
     device shell am force-stop io.github.yongzhaooo.rimeflow
@@ -252,9 +248,9 @@ if [[ -n ${FLOW_TEST_MODEL:-} ]]; then
     adb -s "$serial" logcat -v raw -T 1 -s FlowMic:I </dev/null |
         while read -r line; do if [[ $line == speak ]]; then device emu avd rewindaudio </dev/null; fi; done > "$out/cues.log" &
     cue_pid=$!
-    exercise voice-review
+    exercise voice-speak
     device shell wm size "$((height * 9 / 10))x$((width * 9 / 10))"
-    exercise landscape-voice-review
+    exercise landscape-voice
     device shell wm size reset
     device shell cat /data/user/0/io.github.yongzhaooo.rimeflow/no_backup/voice.log > "$out/voice.log"
     device shell am start -W -n "$main"

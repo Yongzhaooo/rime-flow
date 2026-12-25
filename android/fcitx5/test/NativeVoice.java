@@ -17,9 +17,6 @@ public final class NativeVoice {
     private static native String finish(long id);
     private static native void cancel(long id);
     private static native boolean lastShrunk();
-    private static native boolean lastAllWords();
-    private static native void loadLexicon(String userDir, String sharedDir);
-    private static native String choices(String text, boolean allWords);
 
     public static void main(String[] args) throws Exception {
         System.load(args[0] + "/libonnxruntime.so");
@@ -38,35 +35,6 @@ public final class NativeVoice {
         // The two-clause fixture loses words with this model. Keep the known failure
         // visible, and fail if early release loses anything the same model heard at 0ms.
         verify(read(args[4]), null);
-        words(args[2], args[5]);
-    }
-
-    /** Replacements from the dictionaries in the APK. */
-    private static void words(String user, String shared) {
-        if (choices("开放时间", true) != null) throw new AssertionError("Offered words before loading them");
-        long begin = System.nanoTime();
-        loadLexicon(user, shared);
-        System.out.println("Dictionaries: " + (System.nanoTime() - begin) / 1_000_000 + "ms");
-        expect("看 comit，开放时间。", true, "看", "comit", "开放时间");
-        expect("看 2026 年的 comit，再看 API。", false, "comit", "API");
-        if (!choices("看 comit，开放时间。", true).contains("\u001fcomit\u001fcommit\u001f")) {
-            throw new AssertionError("No spelling offered");
-        }
-        if (!choices("看 comit，开放时间。", true).contains("\u001f开放时间\u001f")) throw new AssertionError("No sound-alikes");
-        if (!choices("看 2026 年的。", false).isEmpty()) throw new AssertionError("Long Chinese offered words");
-    }
-
-    private static void expect(String text, boolean allWords, String... picked) {
-        StringBuilder sentence = new StringBuilder();
-        java.util.List<String> words = new java.util.ArrayList<>();
-        for (String piece : choices(text, allWords).split("\t")) {
-            String[] fields = piece.split("\u001f");
-            sentence.append(fields[1]);
-            if (fields[0].equals("1")) words.add(fields[1]);
-        }
-        if (!sentence.toString().equals(text) || !words.equals(java.util.Arrays.asList(picked))) {
-            throw new AssertionError(text + " -> " + sentence + " " + words);
-        }
     }
 
     private static long letters(String text) {
@@ -99,8 +67,6 @@ public final class NativeVoice {
             }
             if (!done) throw new AssertionError("Tail did not finish");
             String result = finish(2);
-            // Both fixtures are longer than 20 code points.
-            if (lastAllWords()) throw new AssertionError("Long sentence offers every word: " + result);
             // Cleaning removes no words from these fixtures, so the flag can be checked from here.
             boolean lost = letters(result) < letters(preview);
             if (lastShrunk() != lost) throw new AssertionError("Wrong shrunk flag: " + preview + " -> " + result);

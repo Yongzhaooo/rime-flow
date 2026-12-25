@@ -8,7 +8,7 @@
 
 **Windows** 版是一个给小狼毫用的安装包，解压后双击“安装.bat”，不用装 Python 和 Rust，见 [Windows 说明](windows/README.md)。
 
-**Android** 版是单个 App“行云输入法”，基于 [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) 二次开发（非官方版本），和桌面端共用混输算法。词库内置，首次打开可以选择是否启用离线语音。启用后才下载模型，按住空格说话，松开后可以点词修改，再点空格上屏。v0.1.0 是已暂停的 Trime 版，属于另一个 App。见 [Android 说明](android/README.md)和[跨平台架构](docs/architecture.md)。
+**Android** 版是单个 App“行云输入法”，基于 [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) 二次开发（非官方版本），和桌面端共用混输算法。词库内置，首次打开可以选择是否启用离线语音。启用后才下载模型，按住空格说话，松开上屏。v0.1.0 是已暂停的 Trime 版，属于另一个 App。见 [Android 说明](android/README.md)和[跨平台架构](docs/architecture.md)。
 
 ## 桌面端快速开始
 
