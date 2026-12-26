@@ -23,10 +23,11 @@ case $BUILD_ABI in
   *) echo "unsupported BUILD_ABI: $BUILD_ABI" >&2; exit 2 ;;
 esac
 
-if [[ ! -e $SRC ]]; then
+# Without a commit, an earlier download stopped halfway; -f replaces what it left behind.
+if [[ ! -e $SRC ]] || { [[ -e $SRC/.git ]] && ! git -C "$SRC" rev-parse -q --verify HEAD >/dev/null; }; then
   git init -q "$SRC"
   git -C "$SRC" fetch -q --depth 1 "$UPSTREAM_REPOSITORY" "$UPSTREAM_COMMIT"
-  git -C "$SRC" checkout -q --detach FETCH_HEAD
+  git -C "$SRC" checkout -q -f --detach FETCH_HEAD
 fi
 [[ $(git -C "$SRC" rev-parse HEAD) == "$UPSTREAM_COMMIT" ]] ||
   { echo "$SRC is not at $UPSTREAM_COMMIT" >&2; exit 1; }

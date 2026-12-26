@@ -127,10 +127,12 @@ def prepare(source):
     """The pinned upstream tree with flow.patch and upstream's own submodule patches."""
     repository, commit = source
     git = ['git', '-C', SRC]
-    if not SRC.exists():
+    # Without a commit, an earlier download stopped halfway; -f replaces what it left behind.
+    if not SRC.exists() or (SRC / '.git').exists() and run(
+            *git, 'rev-parse', '-q', '--verify', 'HEAD', check=False, stdout=subprocess.DEVNULL).returncode:
         run('git', 'init', '-q', SRC)
         run(*git, 'fetch', '-q', '--depth', '1', repository, commit)
-        run(*git, 'checkout', '-q', '--detach', 'FETCH_HEAD')
+        run(*git, 'checkout', '-q', '-f', '--detach', 'FETCH_HEAD')
     if output(*git, 'rev-parse', 'HEAD') != commit:
         raise SystemExit(f'{SRC} is not at {commit}; move it away and run this again')
     current = tree_patch()
