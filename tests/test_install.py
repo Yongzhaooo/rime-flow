@@ -1,5 +1,7 @@
 import contextlib
+import errno
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -131,6 +133,53 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.files(), before)
         self.assertEqual(self.quiet(tool.uninstall, self.user), 0)
         self.assertEqual((self.user / name).read_bytes(), b'mine')
+
+    def test_interrupted_install_can_be_removed_and_repeated(self):
+        """The disk fills up while each text file is written; nothing partial may stay behind."""
+        real = tempfile.NamedTemporaryFile
+        path = self.user / tool.CUSTOM
+        path.write_bytes(BUSY.encode())
+        before = self.files()
+        backup = tool.CUSTOM + '.before-mixed-input'
+        # In order: the backup, the list of files, the dictionary, the patch, the list again.
+        for stop in range(1, 6):
+            with self.subTest(stop=stop):
+                calls = 0
+
+                def full(*args, **kwargs):
+                    nonlocal calls
+                    calls += 1
+                    tmp = real(*args, **kwargs)
+                    if calls == stop:
+                        write = tmp.write
+
+                        def partial(data):
+                            write(data[:10])
+                            raise OSError(errno.ENOSPC, 'disk full')
+                        tmp.write = partial
+                    return tmp
+
+                with mock.patch.object(tool.tempfile, 'NamedTemporaryFile', full), self.assertRaises(OSError):
+                    self.quiet(tool.install, self.user, self.terms)
+                self.assertEqual(calls, stop)
+                self.assertIn(self.files().get(backup), (None, BUSY.encode()))
+                self.assertEqual(self.quiet(tool.uninstall, self.user), 0)
+                after = self.files()
+                after.pop(backup, None)
+                self.assertEqual(after, before)
+                (self.user / backup).unlink(missing_ok=True)
+        self.quiet(tool.install, self.user, self.terms)
+        self.assertIn('云翎\tyún líng', self.files()['mixed_terms.dict.yaml'].decode())
+
+    @unittest.skipUnless(os.name == 'posix', 'file modes')
+    def test_the_patch_keeps_its_permissions(self):
+        path = self.user / tool.CUSTOM
+        path.write_bytes(BUSY.encode())
+        path.chmod(0o640)
+        self.quiet(tool.install, self.user)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.quiet(tool.uninstall, self.user)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
     def test_shortcuts_are_off_unless_the_user_binds_keys(self):
         self.assertIn(f'  {tool.KEYS}: [{{when: has_menu, accept: Control+a, toggle: xxxxx}}',

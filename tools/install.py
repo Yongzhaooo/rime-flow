@@ -122,9 +122,14 @@ def read(path):
 
 
 def write(path, text):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(text.encode('utf-8'))
+    """Replace `path` in one step, so an interrupted write never leaves part of it behind."""
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
+        with tmp:
+            tmp.write(text.encode('utf-8'))
+        # A temporary file is private; a file that was already there keeps its own permissions.
+        if os.name == 'posix' and path.exists():
+            shutil.copymode(path, tmp.name)
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
