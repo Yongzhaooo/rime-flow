@@ -15,6 +15,7 @@ on:
       - 'tools/bootstrap.py'
       - 'tools/build_*.py'
       - 'Cargo.*'
+      - 'build.rs'
   pull_request:
     paths:
       - '.github/workflows/ios.yml'
@@ -26,6 +27,7 @@ on:
       - 'tools/bootstrap.py'
       - 'tools/build_*.py'
       - 'Cargo.*'
+      - 'build.rs'
   workflow_dispatch:
 
 permissions:

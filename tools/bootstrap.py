@@ -110,13 +110,17 @@ def build(data_dir, out_name, expected, command, force=False):
 def extract_wanxiang(zip_path, target):
     if (target / 'wanxiang.schema.yaml').is_file():
         return target
-    if target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True)
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(target)
-    if not (target / 'wanxiang.schema.yaml').is_file():
-        raise SystemExit(f'{zip_path} does not contain wanxiang.schema.yaml')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Unpack next to the target, so that an interrupted run never looks like a finished one.
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=f'.{target.name}.') as tmp:
+        fresh = Path(tmp) / target.name
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(fresh)
+        if not (fresh / 'wanxiang.schema.yaml').is_file():
+            raise SystemExit(f'{zip_path} does not contain wanxiang.schema.yaml')
+        if target.exists():
+            shutil.rmtree(target)
+        os.replace(fresh, target)
     return target
 
 
