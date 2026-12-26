@@ -18,10 +18,12 @@ from pathlib import Path
 if __package__:
     from . import build_pack, prepare
     from .install import write
+    from .recent_choices import running
 else:
     import build_pack
     import prepare
     from install import write
+    from recent_choices import running
 
 KINDS = ('ih', 'dict', 'userdb', 'terms', 'notes')
 MARK = 'mixed-input/trial-profile.json'
@@ -154,14 +156,8 @@ class Profile:
         return json.loads(self.text(JOURNAL) or '[]')
 
     def running(self):
-        """Databases that an engine holds open. LevelDB keeps its LOCK file exclusively open."""
-        held = []
-        for lock in self.root.rglob('*.userdb/LOCK'):
-            try:
-                lock.open('r+b').close()
-            except OSError:
-                held.append(lock.parent.name)
-        return held
+        """Databases that an engine holds open."""
+        return running(self.root)
 
     def save(self, changes, entry, expected):
         """Write `changes` ({file: lines}) and one journal entry, after checking owner, version and engine.
