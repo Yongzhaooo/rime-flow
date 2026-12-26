@@ -23,6 +23,8 @@ pub fn words(tsv: &[u8]) -> Vec<String> {
     let Ok(text) = std::str::from_utf8(tsv) else {
         return Vec::new();
     };
+    // Some Windows editors start the file with a byte order mark, which typing accepts too.
+    let text = text.trim_start_matches('\u{feff}');
     let lines = || text.lines().filter(|l| !l.trim().is_empty());
     if tsv.len() > MAX_BYTES || lines().count() > MAX_LINES {
         return Vec::new();
@@ -126,6 +128,12 @@ mod tests {
     #[test]
     fn keeps_words_and_drops_readings() {
         let got = words("Kubernetes\tkubernetes\t5\n万象\twan xiang\t9\n\nKubernetes\n".as_bytes());
+        assert_eq!(got, ["Kubernetes", "万象"]);
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_word() {
+        let got = words("\u{feff}Kubernetes\tkubernetes\t5\r\n万象\twanxiang\t9\r\n".as_bytes());
         assert_eq!(got, ["Kubernetes", "万象"]);
     }
 
