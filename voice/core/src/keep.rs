@@ -222,10 +222,10 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir(&archive).unwrap();
         let tool = bin.join("secret-tool");
-        let key = "A".repeat(43) + "=";
-        let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = lookup ]; then echo {key}; else read -r _ || :; fi\n"
-        );
+        // The vault reads a new key back, so the stand-in must return what it was given. It keeps
+        // the key as a symlink target, because the limit below stops it writing to a file too.
+        let script = "#!/bin/sh\nif [ \"$1\" = lookup ]; then exec readlink \"$0.key\"; fi\n\
+                      read -r key || :\nexec ln -sfn \"$key\" \"$0.key\"\n";
         std::fs::write(&tool, script).unwrap();
         std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .unwrap();
@@ -267,7 +267,13 @@ mod tests {
         keeper.offer(1, vec![0.5], "hi", "hi");
         let saved = keeper.save(keeper.settle(1, "accept", "hi").unwrap());
         let expected = std::env::var("KEEP_TEST_EXPECTED").unwrap();
-        assert_eq!(saved.is_ok(), expected == "save", "{saved:?}");
+        if expected == "save" {
+            assert!(saved.is_ok(), "{saved:?}");
+        } else {
+            // Any other error, such as a missing key, would not have reached the disk.
+            let error = saved.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::FileTooLarge, "{error:?}");
+        }
     }
 
     #[test]
