@@ -64,6 +64,7 @@ def main():
             w = line.split('\t')[0]
             if len(w) > 2 and w.lower() in variants and w.lower() not in ORDINARY:
                 counts[w] = sum(counts.pop(v) for v in variants[w.lower()])
+                variants[w.lower()] = [w]  # A name listed twice keeps its count; the last spelling wins.
     if args.out.exists():
         raise SystemExit(f'{args.out} exists')
     args.out.write_text(''.join(f'{w}\t{n}\n' for w, n in sorted(counts.items())),
