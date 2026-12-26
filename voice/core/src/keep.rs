@@ -88,11 +88,10 @@ impl Keeper {
         record.extend_from_slice(line.as_bytes());
         let encrypted = self.vault.get().unwrap().seal(record)?;
         let tmp = self.directory.join(format!("{stem}.tmp"));
-        let mut file = private(&tmp)?;
-        file.write_all(&encrypted)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(tmp, self.directory.join(format!("{stem}.rfv")))
+        write_private(&tmp, &encrypted)?;
+        std::fs::rename(&tmp, self.directory.join(format!("{stem}.rfv"))).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
     }
 }
 
@@ -142,6 +141,16 @@ fn export_with(vault: &Vault, source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Write a new owner-only file to disk. A failed write, such as on a full disk, leaves no file.
+pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut file = private(path)?;
+    let written = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file); // Windows cannot remove an open file
+    written.inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
 /// The Windows profile directory supplies the ACL; on Unix request owner-only files.
 fn private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
@@ -173,6 +182,65 @@ fn wav(samples: &[f32], metadata: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs `full_disk_child` again in a process that cannot write to any file, with a stand-in
+    /// for `secret-tool`, then checks that the directory is as usable as before.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_disk_leaves_nothing_behind() {
+        use std::process::Command;
+        let root = std::env::temp_dir().join(format!("keep-full-{}", std::process::id()));
+        let (bin, archive) = (root.join("bin"), root.join("archive"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir(&archive).unwrap();
+        let tool = bin.join("secret-tool");
+        let key = "A".repeat(43) + "=";
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = lookup ]; then echo {key}; else read -r _ || :; fi\n"
+        );
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let run = |setup: &str, expected: &str| {
+            let out = Command::new("sh")
+                .args(["-c", &format!("{setup} exec \"$0\" \"$@\"")])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "keep::tests::full_disk_child", "--ignored"])
+                .env("PATH", &path)
+                .env("KEEP_TEST_ARCHIVE", &archive)
+                .env("KEEP_TEST_EXPECTED", expected)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "{text}");
+            assert!(text.contains("1 passed"), "{text}");
+        };
+        let files = || archive.read_dir().unwrap().count();
+        // With SIGXFSZ ignored, a write over the limit is an ordinary error.
+        let full = "trap '' XFSZ; ulimit -f 0;";
+        run(full, "fail"); // the key identifier
+        assert_eq!(files(), 0);
+        run("", "save"); // recording works again: identifier and one record
+        assert_eq!(files(), 2);
+        run(full, "fail"); // the record
+        assert_eq!(files(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "started by a_full_disk_leaves_nothing_behind"]
+    fn full_disk_child() {
+        let Some(archive) = std::env::var_os("KEEP_TEST_ARCHIVE") else {
+            return;
+        };
+        let keeper = Keeper::new(archive.into());
+        keeper.offer(1, vec![0.5], "hi", "hi");
+        let saved = keeper.save(keeper.settle(1, "accept", "hi").unwrap());
+        let expected = std::env::var("KEEP_TEST_EXPECTED").unwrap();
+        assert_eq!(saved.is_ok(), expected == "save", "{saved:?}");
+    }
 
     #[test]
     fn writes_only_the_settled_result() {
