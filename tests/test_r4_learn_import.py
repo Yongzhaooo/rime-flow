@@ -149,7 +149,8 @@ class ImportTest(unittest.TestCase):
         real = pt.write
 
         def write(path, text):
-            if path == self.root / name:
+            # Resolve both paths so /var -> /private/var symlinks on macOS still match.
+            if Path(path).resolve() == (self.root / name).resolve():
                 raise OSError('disk full')
             real(path, text)
 

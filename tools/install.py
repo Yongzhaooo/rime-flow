@@ -238,6 +238,9 @@ def _transaction(user):
         if name not in published and path.exists():
             original.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, original)
+        # Preserve existing file permissions (for example wanxiang.custom.yaml) across replacement.
+        if os.name == 'posix' and path.exists():
+            shutil.copymode(path, stage / name)
         os.replace(stage / name, path)
         if name not in published:
             if original.exists():
