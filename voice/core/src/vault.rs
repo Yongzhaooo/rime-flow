@@ -151,14 +151,8 @@ mod linux {
             if store(&id, &encoded).is_err() || lookup(&id)?.as_slice() != encoded.as_bytes() {
                 return Err(unavailable());
             }
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut file = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&path)?;
-            file.write_all(id.as_bytes())?;
-            file.sync_all()?;
+            // An empty file left here would look like a lost key and stop every later save.
+            crate::keep::write_private(&path, id.as_bytes())?;
         }
         let id = fs::read_to_string(path)?;
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
