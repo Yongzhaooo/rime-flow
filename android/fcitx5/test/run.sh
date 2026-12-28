@@ -66,7 +66,8 @@ if adb devices | grep -q "^${serial}[[:space:]]"; then
     echo "$serial is already in use" >&2; exit 1
 fi
 avdmanager create avd -n "$name" -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 <<<no > "$out/avd.log"
-emulator -avd "$name" -port "$port" -no-window "$audio" -no-snapshot -no-boot-anim \
+# Two guest cores leave a small host more time for the virtual sound card, which stalls when it runs late.
+emulator -avd "$name" -port "$port" -cores 2 -no-window "$audio" -no-snapshot -no-boot-anim \
     -gpu swiftshader_indirect -no-metrics > "$out/emulator.log" 2>&1 &
 emu_pid=$!
 device() { adb -s "$serial" "$@"; }

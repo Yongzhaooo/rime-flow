@@ -11,6 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
 import android.provider.MediaStore;
@@ -566,19 +567,53 @@ public final class KeyboardCheck extends Instrumentation {
 
     private String committed = "";
 
-    /** Holds space while run.sh plays the synthetic sentence into the emulated microphone. */
-    private long hold(Rect space) {
-        long start = SystemClock.uptimeMillis();
-        event(start, MotionEvent.ACTION_DOWN, space.centerX(), space.centerY());
-        key("正在听，上滑取消");
-        android.util.Log.i("FlowMic", "speak");
-        long deadline = SystemClock.uptimeMillis() + 20000;
-        while (!heard("window")) { // the preview shows the last letters
-            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Nothing was heard");
-            SystemClock.sleep(80);
+    /**
+     * Holds space while run.sh plays the synthetic sentence into the emulated microphone. On a host
+     * with few CPUs the emulator's sound card can stop delivering a stream for good; the audio HAL
+     * then reports read errors and hands every app silence. Only that report allows another try.
+     */
+    private long hold(Rect space) throws TimeoutException {
+        for (int stalls = 0; ; ) {
+            String opened = String.format(java.util.Locale.ROOT, "%.3f", System.currentTimeMillis() / 1000.0);
+            long start = SystemClock.uptimeMillis();
+            event(start, MotionEvent.ACTION_DOWN, space.centerX(), space.centerY());
+            key("正在听，上滑取消");
+            android.util.Log.i("FlowMic", "speak");
+            long deadline = SystemClock.uptimeMillis() + 20000;
+            long check = SystemClock.uptimeMillis() + 1000;
+            boolean stalled = false;
+            while (!stalled && !heard("window")) { // the preview shows the last letters
+                if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Nothing was heard");
+                if (SystemClock.uptimeMillis() > check) {
+                    stalled = microphoneStalled(opened);
+                    check = SystemClock.uptimeMillis() + 1000;
+                }
+                SystemClock.sleep(80);
+            }
+            if (!stalled) {
+                SystemClock.sleep(300);
+                return start;
+            }
+            // Sliding up is how a person cancels; it inserts nothing.
+            int above = space.centerY() - 3 * space.height();
+            event(start, MotionEvent.ACTION_MOVE, space.centerX(), above);
+            event(start, MotionEvent.ACTION_UP, space.centerX(), above);
+            if (++stalls == 5) throw new AssertionError("The emulated microphone stalled " + stalls + " times");
+            SystemClock.sleep(1500);
+            expect("emulated microphone stalled, holding again", committed);
         }
-        SystemClock.sleep(300);
-        return start;
+    }
+
+    /** Several failed reads, each about 0.1 s, since the given time in seconds. */
+    private boolean microphoneStalled(String since) {
+        return shell("logcat -d -v raw -T " + since + " *:W").split("pcm_readi failed", -1).length > 5;
+    }
+
+    private String shell(String command) {
+        try (java.util.Scanner output = new java.util.Scanner(new ParcelFileDescriptor.AutoCloseInputStream(
+                ui.executeShellCommand(command)), "UTF-8").useDelimiter("\\A")) {
+            return output.hasNext() ? output.next() : "";
+        }
     }
 
     private boolean heard(String word) {
@@ -644,6 +679,12 @@ public final class KeyboardCheck extends Instrumentation {
         if (visible(keyboard(), "正在听，上滑取消", "正在准备麦克风…") != null) throw new AssertionError("Recording a password");
         event(start, MotionEvent.ACTION_UP, space.centerX(), space.centerY());
         inputType(InputType.TYPE_CLASS_TEXT);
+        // The keyboard drops a recording when its input restarts, which a slow host can delay.
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        while (!shell("dumpsys input_method").matches("(?s).*mInputEditorInfo:\\s+inputType=0x1 .*")) {
+            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Keyboard kept the password field");
+            SystemClock.sleep(80);
+        }
         ui.waitForIdle(500, 5000);
 
         start = hold(space);
