@@ -214,6 +214,8 @@ patch:
 
 macOS 自己也会拦截 Caps Lock：系统设置 → 键盘 → 文字输入 → 输入法“编辑…”里的“使用大写锁定键切换‘ABC’输入法”（`com.apple.HIToolbox` 的 `TISRomanSwitchState`）打开时，单击 Caps Lock 会切输入法而不是打大写。这一项要手动关掉。
 
+`Ctrl+Space`（切到上一个输入法）和 `Ctrl+Option+Space`（轮换到下一个输入法）也是 macOS 的系统级快捷键（`com.apple.symbolichotkeys` 的 ID 60 和 61），不在鼠须管或万象的配置里，`install.sh` 也不会改它们。装好鼠须管后，到系统设置 → 键盘 → 键盘快捷键… → 输入法，检查这两项是否勾选、有没有和别的快捷键冲突。`Ctrl+Space` 只在最近用过的两个输入法之间来回切；不想误切到系统的“简体拼音”，可以把它从输入法列表中移除。
+
 ## 本机开发环境
 
 `brew install rustup uv shellcheck`，然后 `rustup default stable` 和 `rustup target add x86_64-apple-darwin`。语音核心在 macOS 上用系统的 AudioToolbox 录音，不需要 PulseAudio。
