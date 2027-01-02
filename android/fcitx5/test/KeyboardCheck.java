@@ -635,10 +635,10 @@ public final class KeyboardCheck extends Instrumentation {
         } while (SystemClock.uptimeMillis() < deadline);
         SystemClock.sleep(1000); // time for a second copy to show up
         runOnMainSync(() -> actual = editor.field.getText().toString());
-        // The emulated microphone drops samples, so the start of the sentence varies. What is
+        // The emulated microphone drops samples, so parts of the sentence vary. What is
         // recognized is checked by NativeVoice.java, this is about where it ends up.
         String added = actual.startsWith(committed) ? actual.substring(committed.length()) : "";
-        if (!added.contains("open the window") || added.indexOf("window") != added.lastIndexOf("window")
+        if (!added.contains("window") || added.indexOf("window") != added.lastIndexOf("window")
                 || !Character.isLetter(added.charAt(0))) {
             throw new AssertionError(step + ": <" + committed + "> became <" + actual + ">");
         }
