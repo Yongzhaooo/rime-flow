@@ -14,6 +14,9 @@ class RevisionLuaTest(unittest.TestCase):
     def test_recent_choice_storage(self):
         subprocess.run([LUA, 'tests/test_r4_recent.lua'], cwd=ROOT, check=True)
 
+    def test_sentence_rank_reads_every_candidate_once(self):
+        subprocess.run([LUA, 'tests/test_mixed_rank.lua'], cwd=ROOT, check=True)
+
     def test_plaintext_learning_requires_each_legacy_opt_in(self):
         for mode in ('default', 'off', 'remember', 'recent_file'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:

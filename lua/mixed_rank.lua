@@ -151,9 +151,14 @@ end
 local function rerank(source, fn, lists)
     local rows, kinds, slots, stop, more = {}, {}, {}, nil, nil
     local english = false
+    -- A finished coroutine must not be resumed again, so note whether the loop read it to the end.
+    local drained = true
     for cand in source do
         -- Every sentence reads the same letters, and Rime lists longer candidates first.
-        if #rows >= SCAN or (stop and cand._end ~= stop) then more = cand break end
+        if #rows >= SCAN or (stop and cand._end ~= stop) then
+            more, drained = cand, false
+            break
+        end
         stop = stop or cand._end
         local n = #rows + 1
         rows[n] = cand
@@ -164,7 +169,8 @@ local function rerank(source, fn, lists)
         if what then
             slots[#slots + 1] = n
         elseif #slots == 0 and cand.type ~= 'mixed_input' then
-            break -- a whole word leads
+            drained = false -- a whole word leads
+            break
         end
     end
     local order = #slots > 1 and ranked(rows, slots, kinds, lists)
@@ -178,7 +184,9 @@ local function rerank(source, fn, lists)
         end
     end
     if more then fn(more) end
-    for cand in source do fn(cand) end
+    if not drained then
+        for cand in source do fn(cand) end
+    end
 end
 
 -- Wraps the first filter, so that no schema needs another entry.
